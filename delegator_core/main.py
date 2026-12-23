@@ -1309,6 +1309,8 @@ def create_app() -> FastAPI:
         """The extension reports which step of a request it is on (for diagnosis)."""
         core: AppState = app.state.core
         core.gemini_web.phase = {"phase": payload.phase, "at": time.time()}
+        if GEMINI.id in core.web_doors.status:
+            core.web_doors.status[GEMINI.id].phase = payload.phase[:300]
         return {"ok": True}
 
     @app.get("/api/gemini-web/phase")
@@ -1350,6 +1352,7 @@ def create_app() -> FastAPI:
                         timeout_sec=timeout_sec,
                         files=files,
                         no_lite=no_lite,
+                        debug=debug,
                     )
                 return await core.web_doors.ask_studio(
                     text=text,

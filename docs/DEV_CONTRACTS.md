@@ -674,8 +674,8 @@ grades the CHOICE by replaying it.
 ## 14. Web doors (0.9.38)
 
 Signed-in chat tabs in the user's Chrome, driven by `extensions/gemini-web-bridge`. Table: `DOORS` in
-`delegator_core/providers/web_doors.py`, in strength order: Gemini (D16), AI Studio, Z.ai, Qwen, DeepSeek, Kimi,
-Tencent Hy, Rudder. A door is on through its `<id>_web_enabled` flag in config.json.
+`delegator_core/providers/web_doors.py`, in strength order: Gemini (D16), AI Studio, Z.ai, Qwen, DeepSeek, Tencent Hy,
+Kimi, Rudder. A door is on through its `<id>_web_enabled` flag in config.json.
 
 - `POST /api/web/ask {text, files?, model?, reasoning?, timeout_sec?, light?}` -> `{text, model, provider,
   door, seconds, errors}`, or 503 with the reasons. Doors within 8 DPR points of the strongest ready one are one tier and its fastest leads (`avg_seconds`).
@@ -698,6 +698,7 @@ Tencent Hy, Rudder. A door is on through its `<id>_web_enabled` flag in config.j
   `GET /api/web-door/{id}/live?id=` (false = stop this turn), `POST /api/web-door/{id}/phase {phase}`,
   `POST /api/web-door/{id}/result {request_id, text, error, used}`.
 - A door's error text starts with its class: `LOGIN` -> `signed_out`, 30 min rest; `QUOTA` -> 3 h; `SLOW` -> 20 min;
+  `BUSY` -> 10 min; `NETWORK` -> 1 min (no rest when `>=2` doors fail with `NETWORK` in the same race);
   anything else -> 5 min. A success clears the rest. State persists in `<RT>\web-doors.json`.
 - `POST /api/route`: the router in-process, same payload and result as `--route`. The exe stays for when the
   core is down.

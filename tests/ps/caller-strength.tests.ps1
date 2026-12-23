@@ -49,6 +49,9 @@ Test-Case "an effort suffix is only an effort suffix at the END of the id" {
     Assert-Equal 25 (Get-CallerEffortPenalty "gemini-3.7-flash-low")
     Assert-Equal 12 (Get-CallerEffortPenalty "gemini-3.7-flash-medium")
     Assert-Equal 0 (Get-CallerEffortPenalty "gemini-3.7-flash-high")
+    Assert-Equal 25 (Get-CallerEffortPenalty "gemini-3.7-flash (low)")
+    Assert-Equal 12 (Get-CallerEffortPenalty "Gemini 3.7 Flash (Medium)")
+    Assert-Equal 0 (Get-CallerEffortPenalty "Gemini 4 Carbon (High)")
     Assert-Equal 35 (Get-CallerEffortPenalty "gpt-5.6-sol-minimal")
     Assert-Equal 0 (Get-CallerEffortPenalty "gpt-5.3-codex")
     # A model whose NAME contains one of the words must not be penalised.

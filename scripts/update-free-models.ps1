@@ -213,13 +213,14 @@ function Get-ZenModelStrength {
 # automatically and new aliases get defaults - nothing here needs editing when
 # the set changes upstream.
 $zenKnownMeta = @{
-    "opencode/big-pickle"             = @{ timeout = 120; variant = "high"; score = 85.5 }
-    "opencode/deepseek-v4-flash-free" = @{ timeout = 90; variant = "high"; score = 91.0 }
-    "opencode/nemotron-3-ultra-free"  = @{ timeout = 150; variant = "xhigh"; score = 88.0 }
-    "opencode/laguna-s-2.1-free"      = @{ timeout = 120; variant = "high"; score = 87.5 }
-    "opencode/ling-3.0-flash-free"    = @{ timeout = 90; variant = "high"; score = 87.0 }
-    "opencode/mimo-v2.5-free"         = @{ timeout = 90; variant = "high"; score = 86.5 }
-    "opencode/north-mini-code-free"   = @{ timeout = 120; variant = "high"; score = 86.0 }
+    "opencode/big-pickle"                  = @{ timeout = 120; variant = "high"; score = 85.5 }
+    "opencode/deepseek-v4.1-flash-free"    = @{ timeout = 90; variant = "high"; score = 91.0 }
+    "opencode/hy4-flash-free"              = @{ timeout = 120; variant = "high"; score = 88.5 }
+    "opencode/nemotron-3.5-super-vl-free"  = @{ timeout = 150; variant = "high"; score = 88.0 }
+    "opencode/mimo-v2.6-flash-free"        = @{ timeout = 90; variant = "high"; score = 87.5 }
+    "opencode/nemotron-3.5-lightning-free" = @{ timeout = 90; variant = "high"; score = 87.0 }
+    "opencode/tidepool-alpha-free"         = @{ timeout = 120; variant = "high"; score = 86.5 }
+    "opencode/iceman-free"                 = @{ timeout = 120; variant = "high"; score = 86.0 }
 }
 
 $installed = @(opencode models 2>$null | ForEach-Object { ([string]$_).Trim() })

@@ -1,5 +1,5 @@
 #define MyAppName "Delegator"
-#define MyAppVersion "0.9.42"
+#define MyAppVersion "0.9.44"
 #define MyAppPublisher "Delegator"
 #define MyAppExeName "delegator.exe"
 

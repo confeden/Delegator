@@ -77,3 +77,25 @@ Test-Case "the daily trim removes expired answers and the old single file" {
         Remove-Item -LiteralPath $script:DelegateLegacyCacheFile -Force -ErrorAction SilentlyContinue
     }
 }
+
+Test-Case "Get-WebBestStrength requires connected extension and picks strongest ready door" {
+    $script:WebDoorsRead = $true
+    $script:WebDoorsState = [pscustomobject]@{
+        connected = $false
+        paused = $false
+        doors = @([pscustomobject]@{ id = "gemini"; enabled = $true; resting_sec = 0; strength = 156 })
+    }
+    Assert-Equal 0 (Get-WebBestStrength)
+
+    $script:WebDoorsState = [pscustomobject]@{
+        connected = $true
+        paused = $false
+        doors = @(
+            [pscustomobject]@{ id = "gemini"; enabled = $true; resting_sec = 300; strength = 156 }
+            [pscustomobject]@{ id = "zai"; enabled = $true; resting_sec = 0; strength = 150 }
+        )
+    }
+    Assert-Equal 150 (Get-WebBestStrength)
+    $script:WebDoorsRead = $false
+    $script:WebDoorsState = $null
+}

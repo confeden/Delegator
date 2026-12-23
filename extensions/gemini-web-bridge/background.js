@@ -1,11 +1,20 @@
 const CORE = "http://127.0.0.1:1380";
 let geminiTabId = null;
+let geminiWanted = false;
 let pollRunning = false;
 const GROUP_TITLE = "Delegator";
 const BRIDGE_URL = "https://gemini.google.com/app?delegator_bridge=1";
 const activatingTabs = new Set();
 const bridgeTabIds = new Set();
 const debuggerTabs = new Set();
+
+function reportGeminiPhase(text) {
+  void fetch(`${CORE}/api/gemini-web/phase`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ phase: String(text || "").slice(0, 300) }),
+  }).catch(() => {});
+}
 // The other web doors share one mechanism: see the section at the end of this file.
 const DOORS = {
   gemini: { label: "Gemini", url: "https://gemini.google.com/app", hosts: ["gemini.google.com"] },
@@ -35,14 +44,58 @@ function isBridgeTab(tab) {
   }
 }
 
+let geminiRunning = false;
+
+async function ensureGeminiTabReady() {
+  if (!await hasBrowserWindow()) throw new Error("Нет открытого окна Chrome в этом профиле.");
+  let tab = null;
+  if (geminiTabId != null) {
+    tab = await chrome.tabs.get(geminiTabId).catch(() => null);
+    if (!tab) geminiTabId = null;
+  }
+  if (!tab) tab = await findBridgeTab();
+  if (!tab) tab = await openBridgeTab();
+  if (tab?.id == null) throw new Error("Не удалось открыть вкладку Gemini.");
+
+  const tabId = tab.id;
+  bridgeTabIds.add(tabId);
+  const urlStr = String(tab.url || "");
+  if (!/^https:\/\/gemini\.google\.com\//i.test(urlStr) || urlStr.startsWith("chrome-error://")) {
+    await chrome.tabs.update(tabId, { url: BRIDGE_URL });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  try {
+    await waitTabLoaded(tabId, 25000);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(msg.startsWith("NETWORK:") ? msg : `NETWORK: ${msg}`);
+  }
+  tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) throw new Error("Вкладка Gemini закрыта.");
+  const loadedUrl = String(tab.url || "");
+  if (loadedUrl.startsWith("chrome-error://")) {
+    throw new Error("NETWORK: Страница Gemini не загрузилась (chrome-error://).");
+  }
+  if (/^https:\/\/accounts\.google\.com\//i.test(loadedUrl)) {
+    throw new Error("LOGIN: Gemini просит войти в аккаунт Google.");
+  }
+  await chrome.scripting.executeScript({ target: { tabId }, files: ["models.js", "content.js"] });
+  geminiTabId = tabId;
+  return tabId;
+}
+
 async function activateBridgeTab(tabId) {
   if (activatingTabs.has(tabId)) return;
   activatingTabs.add(tabId);
-  geminiTabId = tabId;
   try {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) return;
+    if (tab.status !== "complete") await waitTabLoaded(tabId, 20000).catch(() => {});
     try {
       // Re-inject on worker restarts and missed static injection; content.js guards duplicates.
       await chrome.scripting.executeScript({ target: { tabId }, files: ["models.js", "content.js"] });
+      geminiTabId = tabId;
+      bridgeTabIds.add(tabId);
       startPolling();
     } catch (error) {
       console.warn("Не удалось подключить вкладку Gemini к Delegator:", error);
@@ -99,15 +152,16 @@ async function groupBridgeTab(tab) {
 async function openBridgeTab() {
   const windows = await chrome.windows.getAll({ windowTypes: ["normal"] });
   const host = windows.find((w) => w.state !== "minimized") || windows[0];
-  let tab;
+  let tab = null;
   if (host) {
     tab = await chrome.tabs.create({ url: BRIDGE_URL, active: false, windowId: host.id });
     if (tab?.id != null) bridgeTabIds.add(tab.id);
   } else {
     // A preloaded worker in an unused Chrome profile must never open that profile.
-    return;
+    return null;
   }
   if (tab?.id != null) await groupBridgeTab(tab);
+  return tab;
 }
 
 let syncing = false;
@@ -148,11 +202,14 @@ async function watchDemand() {
       const response = await fetch(`${CORE}/api/gemini-web/wait?known=${known ? 1 : 0}`, { cache: "no-store" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const wanted = Boolean((await response.json()).wanted);
+      geminiWanted = wanted;
+      if (wanted) startPolling();
       if (wanted !== known) {
         known = wanted;
         await syncBridge();
       }
     } catch {
+      geminiWanted = false;
       known = false;
       await new Promise((resolve) => setTimeout(resolve, 3000));
     }
@@ -174,7 +231,10 @@ chrome.runtime.onStartup.addListener(() => {
 // the new scripts apply (the window stays where it is, minimized).
 chrome.runtime.onInstalled.addListener(async () => {
   const tab = await findBridgeTab().catch(() => null);
-  if (tab?.id != null) await chrome.tabs.reload(tab.id).catch(() => {});
+  if (tab?.id != null) {
+    await chrome.tabs.update(tab.id, { url: BRIDGE_URL }).catch(() => {});
+    await waitTabLoaded(tab.id, 20000).catch(() => {});
+  }
   void syncBridge();
 });
 
@@ -201,15 +261,25 @@ async function handleDebuggerInput(message, sender, door = false) {
 
   if (message.action === "begin") {
     if (!debuggerTabs.has(tabId)) {
-      await chrome.debugger.attach({ tabId }, "1.3");
-      debuggerTabs.add(tabId);
-      // A minimized window reports a stale or tiny viewport. Emulate a normal
-      // one and "focus", so the page lays out and behaves as if in front -
-      // without the window ever leaving the background.
-      await chrome.debugger.sendCommand({ tabId }, "Emulation.setDeviceMetricsOverride", {
-        width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
-      }).catch(() => {});
-      await chrome.debugger.sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+      try {
+        try {
+          await chrome.debugger.attach({ tabId }, "1.3");
+        } catch (attachErr) {
+          if (!/already attached/i.test(String(attachErr?.message || attachErr))) throw attachErr;
+          await chrome.debugger.detach({ tabId }).catch(() => {});
+          await chrome.debugger.attach({ tabId }, "1.3");
+        }
+        debuggerTabs.add(tabId);
+        // A minimized window reports a stale or tiny viewport. Emulate a normal
+        // one and "focus", so the page lays out and behaves as if in front -
+        // without the window ever leaving the background.
+        await chrome.debugger.sendCommand({ tabId }, "Emulation.setDeviceMetricsOverride", {
+          width: 1280, height: 900, deviceScaleFactor: 1, mobile: false,
+        }).catch(() => {});
+        await chrome.debugger.sendCommand({ tabId }, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => {});
+      } catch (err) {
+        throw err;
+      }
     }
     return { ok: true };
   }
@@ -293,12 +363,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message?.type === "DELEGATOR_GEMINI_PHASE" && sender.tab?.id === geminiTabId) {
-    void fetch(`${CORE}/api/gemini-web/phase`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ phase: String(message.phase || "").slice(0, 300) }),
-    }).catch(() => {});
+  const isGeminiSender = sender.tab?.id != null
+    && (sender.tab.id === geminiTabId || bridgeTabIds.has(sender.tab.id) || isBridgeTab(sender.tab));
+
+  if (message?.type === "DELEGATOR_GEMINI_PHASE" && isGeminiSender) {
+    if (geminiTabId == null) geminiTabId = sender.tab.id;
+    reportGeminiPhase(message.phase);
     return;
   }
 
@@ -312,12 +382,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "DELEGATOR_GEMINI_READY" && sender.tab?.id != null) {
     void activateBridgeTab(sender.tab.id);
   } else if (message?.type === "DELEGATOR_GEMINI_CLOSED" && sender.tab?.id === geminiTabId) {
-    geminiTabId = null;
-    if (debuggerTabs.has(sender.tab.id)) {
-      void chrome.debugger.detach({ tabId: sender.tab.id }).catch(() => {});
-      debuggerTabs.delete(sender.tab.id);
-    }
-    void syncBridge();
+    const tabId = sender.tab.id;
+    void chrome.tabs.get(tabId).then((tab) => {
+      if (tab && /^https:\/\/gemini\.google\.com\//i.test(tab.url || "")) return;
+      if (geminiTabId === tabId) geminiTabId = null;
+      if (debuggerTabs.has(tabId)) {
+        void chrome.debugger.detach({ tabId }).catch(() => {});
+        debuggerTabs.delete(tabId);
+      }
+      void syncBridge();
+    }, () => {
+      if (geminiTabId === tabId) geminiTabId = null;
+      debuggerTabs.delete(tabId);
+      void syncBridge();
+    });
   }
 });
 
@@ -346,7 +424,7 @@ function startPolling() {
   pollRunning = true;
   void pollQueue().finally(() => {
     pollRunning = false;
-    if (geminiTabId != null) startPolling();
+    if (geminiTabId != null || geminiWanted) startPolling();
   });
 }
 
@@ -356,7 +434,7 @@ void syncDoors();
 void watchDoors();
 
 async function pollQueue() {
-  while (geminiTabId != null) {
+  while (geminiTabId != null || geminiWanted) {
     let task = null;
     try {
       const response = await fetch(`${CORE}/api/gemini-web/next`, { cache: "no-store" });
@@ -364,32 +442,68 @@ async function pollQueue() {
       if (!response.ok) throw new Error(`Delegator Core вернул HTTP ${response.status}`);
       task = await response.json();
 
-      const tabId = geminiTabId;
-      if (tabId == null) throw new Error("Вкладка Gemini закрыта.");
-      // Another door may win while Gemini still thinks: stop rather than spend its quota on a dead turn.
-      const liveness = setInterval(() => {
-        fetch(`${CORE}/api/web-door/gemini/live?id=${encodeURIComponent(task.request_id)}`, { cache: "no-store" })
-          .then((response) => response.json())
-          .then(({ live }) => {
-            if (!live) chrome.tabs.sendMessage(tabId, { type: "DELEGATOR_GEMINI_ABORT" }).catch(() => {});
-          })
-          .catch(() => {});
-      }, 3000);
+      geminiRunning = true;
+      reportGeminiPhase(`подготовка вкладки (v${chrome.runtime.getManifest?.().version || "?"})`);
+      const tabId = await ensureGeminiTabReady();
+      reportGeminiPhase(`запуск во вкладке ${tabId}`);
+      // Keep MV3 worker awake (>30 s), detect closed tabs/cancelled turns, and enforce hard ceiling.
       const send = () => chrome.tabs.sendMessage(tabId, { type: "DELEGATOR_GEMINI_RUN", task });
+      const runWithWatch = (attemptFn) => new Promise((resolve, reject) => {
+        let settled = false;
+        let liveness = null;
+        let ceilingTimer = null;
+        let abortedAt = 0;
+        const finish = (fn, val) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(liveness);
+          clearTimeout(ceilingTimer);
+          fn(val);
+        };
+        const waitMs = (Number(task.max_wait_ms) > 0 ? Number(task.max_wait_ms) : 360000) + 20000;
+        ceilingTimer = setTimeout(() => {
+          void chrome.tabs.sendMessage(tabId, { type: "DELEGATOR_GEMINI_ABORT" }).catch(() => {});
+          finish(reject, new Error("Gemini Web не ответил вовремя."));
+        }, waitMs);
+        liveness = setInterval(async () => {
+          const aliveTab = await chrome.tabs.get(tabId).catch(() => null);
+          if (!aliveTab) {
+            finish(reject, new Error("Вкладка Gemini закрыта."));
+            return;
+          }
+          const live = await fetch(`${CORE}/api/web-door/gemini/live?id=${encodeURIComponent(task.request_id)}`, { cache: "no-store" })
+            .then((r) => r.json()).then((d) => Boolean(d.live)).catch(() => true);
+          if (!live) {
+            void chrome.tabs.sendMessage(tabId, { type: "DELEGATOR_GEMINI_ABORT" }).catch(() => {});
+            if (!abortedAt) abortedAt = Date.now();
+            else if (Date.now() - abortedAt >= 4000) {
+              finish(reject, new Error("ABORTED: запрос отменён."));
+            }
+          }
+        }, 3000);
+        Promise.resolve().then(attemptFn).then(
+          (val) => finish(resolve, val),
+          (err) => finish(reject, err),
+        );
+      });
+      const reloadAndResend = async () => {
+        await chrome.tabs.update(tabId, { url: BRIDGE_URL });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await waitTabLoaded(tabId);
+        await chrome.scripting.executeScript({ target: { tabId }, files: ["models.js", "content.js"] }).catch(() => {});
+        return await runWithWatch(send);
+      };
       let result;
       try {
-        result = await send();
-        // A parked tab sometimes ignores «Новый чат», and the tab now lingers for minutes. A fresh load
-        // costs seconds and always works.
-        if (/не открыл новый чат|Не найдена команда «Новый чат»/.test(result?.error || "")) {
-          await chrome.tabs.update(tabId, { url: BRIDGE_URL });
-          await new Promise((resolve) => setTimeout(resolve, 500));
-          await waitTabLoaded(tabId);
-          await chrome.scripting.executeScript({ target: { tabId }, files: ["models.js", "content.js"] }).catch(() => {});
-          result = await send();
-        }
-      } finally {
-        clearInterval(liveness);
+        result = await runWithWatch(send);
+      } catch (sendErr) {
+        const msg = String(sendErr?.message || sendErr);
+        if (!/Receiving end does not exist|message port closed|message channel closed/i.test(msg)) throw sendErr;
+        result = await reloadAndResend();
+      }
+      // A parked tab sometimes ignores «Новый чат», or a stale/reloading tab lacks controls. A fresh load fixes it.
+      if (/не открыл новый чат|Не найдена команда «Новый чат»|Не найден выбор модели|Меню режимов Gemini не открылось|Не найдено поле запроса/.test(result?.error || "")) {
+        result = await reloadAndResend();
       }
       await fetch(`${CORE}/api/gemini-web/result`, {
         method: "POST",
@@ -418,6 +532,8 @@ async function pollQueue() {
         }
       }
       await new Promise((resolve) => setTimeout(resolve, 1200));
+    } finally {
+      geminiRunning = false;
     }
   }
 }
@@ -542,12 +658,32 @@ async function ensureDoorTab(door) {
 
 async function runDoorTurn(door, task) {
   const tabId = await ensureDoorTab(door);
-  reportDoorPhase(door, "загрузка страницы");
-  await chrome.tabs.update(tabId, { url: bridgeUrl(door) });
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  await waitTabLoaded(tabId);
-  reportDoorPhase(door, "подключение драйвера");
-  await chrome.scripting.executeScript({ target: { tabId }, files: ["models.js", "door.js"] });
+  for (let loadAttempt = 0; ; loadAttempt++) {
+    try {
+      reportDoorPhase(door, loadAttempt ? "повторная загрузка страницы" : "загрузка страницы");
+      if (loadAttempt === 0) {
+        await chrome.tabs.update(tabId, { url: bridgeUrl(door) });
+      } else {
+        await chrome.tabs.reload(tabId).catch(() => chrome.tabs.update(tabId, { url: bridgeUrl(door) }));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await waitTabLoaded(tabId);
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
+      if (String(tab?.url || "").startsWith("chrome-error://")) {
+        throw new Error("Frame with ID 0 is showing error page");
+      }
+      reportDoorPhase(door, "подключение драйвера");
+      await chrome.scripting.executeScript({ target: { tabId }, files: ["models.js", "door.js"] });
+      break;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (loadAttempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
+      throw new Error(msg.startsWith("NETWORK:") ? msg : `NETWORK: ${msg}`);
+    }
+  }
   // Another door may win while this one still thinks: tell the page to stop rather than let a dead
   // turn hold the tab and spend the site's quota.
   const liveness = setInterval(() => {
@@ -781,7 +917,7 @@ async function watchDoors() {
         enqueueTurn(door, task);
       }
       // Reloading drops everything held in memory, so it waits for a moment with nothing in hand.
-      if (!turns.length && !login.length && !doorsRunning.size && !loginWatches.size) await reloadIfOutdated(shipped);
+      if (!turns.length && !login.length && !doorsRunning.size && !loginWatches.size && !geminiRunning) await reloadIfOutdated(shipped);
       if (wanted.join(",") !== known.join(",")) {
         known = wanted;
         await syncDoors(wanted);

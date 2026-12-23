@@ -45,11 +45,11 @@ DOORS: tuple[Door, ...] = (
     Door("zai", "Z.ai", "https://chat.z.ai/", "zai_web_enabled", 150),
     Door("qwen", "Qwen", "https://chat.qwen.ai/", "qwen_web_enabled", 144),
     Door("deepseek", "DeepSeek", "https://chat.deepseek.com/", "deepseek_web_enabled", 138),
+    # Hy4 derived from Hy3 (118) per D22.
+    Door("tencent", "Tencent Hy", "https://aistudio.tencent.ai/", "tencent_web_enabled", 118),
     # A free account gets Instant only: K3.1 Pro and K2.8 answered with a subscription dialog. No DPR row
     # for Instant, so this places it after the rated doors, not at K3's 152.
     Door("kimi", "Kimi", "https://www.kimi.ai/", "kimi_web_enabled", 110),
-    # Hy4 preview has no row in the table yet: `unrated` = 100 (§9.1), so it goes after the rated doors.
-    Door("tencent", "Tencent Hy", "https://aistudio.tencent.ai/", "tencent_web_enabled", 100),
     # Picks its own model per request, so it has no rating of its own: `unrated` = 100 (§9.1). Last in
     # the order, and worth having for that: the site promises unlimited free chat.
     Door("rudder", "Rudder", "https://rudder.chat/chat", "rudder_web_enabled", 100),
@@ -59,9 +59,11 @@ SHARED_MODEL_DOORS = {"gemini", "aistudio"}  # one «Модель» + «Расс
 
 TURN_ACK_SEC = 8.0  # the extension's next poll starts at once, so this is generous
 TAB_LINGER_SEC = 300  # a reopened tab costs 10-20 s of page load; a parked one costs nothing
-MAX_WAIT_SEC = 360
+MAX_WAIT_SEC = 600
 QUOTA_REST_SEC = 3 * 3600
 SLOW_REST_SEC = 20 * 60
+BUSY_REST_SEC = 10 * 60
+NETWORK_REST_SEC = 60
 ERROR_REST_SEC = 5 * 60
 LOGIN_REST_SEC = 30 * 60
 WINNER_GRACE_SEC = 15  # how long a clearly weaker door's answer waits for a stronger door still running
@@ -82,7 +84,7 @@ def hedge_delay_sec(text: str) -> float:
 
 
 def classify_door_error(message: str) -> str:
-    """`login` | `quota` | `slow` | `` for an error text coming back from a door."""
+    """`login` | `unavailable` | `quota` | `busy` | `network` | `slow` | `` for an error text."""
     text = message or ""
     if text.startswith("LOGIN"):
         return "login"
@@ -90,6 +92,10 @@ def classify_door_error(message: str) -> str:
         return "unavailable"
     if text.startswith("QUOTA"):
         return "quota"
+    if text.startswith("BUSY"):
+        return "busy"
+    if text.startswith("NETWORK"):
+        return "network"
     if text.startswith("SLOW") or "не ответил вовремя" in text:
         return "slow"
     return ""
@@ -206,7 +212,7 @@ class DoorBridge:
         reasoning: str = "",
     ) -> ProviderResult:
         request_id = uuid.uuid4().hex
-        wait_sec = min(timeout_sec, MAX_WAIT_SEC)
+        wait_sec = min(max(10.0, timeout_sec), MAX_WAIT_SEC)
         loop = asyncio.get_running_loop()
         future: asyncio.Future[tuple[str, str | None, str]] = loop.create_future()
         self._pending[request_id] = future
@@ -426,6 +432,10 @@ class WebDoors:
         if ready:
             return self._by_tier_then_speed(ready)
         fallback = [door for door in enabled if self.status[door.id].auth != "signed_out"]
+        fallback.sort(key=lambda door: (
+            1 if self.status[door.id].rest_reason == "quota" else 0,
+            self.status[door.id].resting_for(),
+        ))
         return fallback[:1]
 
     def _by_tier_then_speed(self, doors: list[Door]) -> list[Door]:
@@ -435,21 +445,26 @@ class WebDoors:
         tier.sort(key=lambda door: self.status[door.id].avg_seconds or UNKNOWN_LATENCY_SEC)
         return tier + rest
 
-    def _note_failure(self, door: Door, message: str) -> None:
+    def _note_failure(self, door: Door, message: str, *, skip_rest: bool = False) -> None:
         status = self.status[door.id]
         status.last_error = message[:1500]
         status.last_at = time.time()
-        kind = classify_door_error(message)
-        if kind == "login":
-            status.auth = "signed_out"
-            status.auth_at = time.time()
-            status.rest("login", LOGIN_REST_SEC)
-        elif kind == "quota":
-            status.rest("quota", QUOTA_REST_SEC)
-        elif kind == "slow":
-            status.rest("slow", SLOW_REST_SEC)
-        else:
-            status.rest("error", ERROR_REST_SEC)
+        if not skip_rest:
+            kind = classify_door_error(message)
+            if kind == "login":
+                status.auth = "signed_out"
+                status.auth_at = time.time()
+                status.rest("login", LOGIN_REST_SEC)
+            elif kind == "quota":
+                status.rest("quota", QUOTA_REST_SEC)
+            elif kind == "busy":
+                status.rest("busy", BUSY_REST_SEC)
+            elif kind == "network":
+                status.rest("network", NETWORK_REST_SEC)
+            elif kind == "slow":
+                status.rest("slow", SLOW_REST_SEC)
+            else:
+                status.rest("error", ERROR_REST_SEC)
         self.save()
 
     def _note_success(self, door: Door, seconds: float) -> None:
@@ -509,6 +524,7 @@ class WebDoors:
         running: dict[asyncio.Task[ProviderResult], Door] = {}
         begun: dict[str, float] = {}
         errors: list[str] = []
+        network_failures: list[tuple[Door, str]] = []
         winner: tuple[ProviderResult, Door] | None = None
         grace_end = 0.0
         next_hedge = started + hedge_after
@@ -527,6 +543,7 @@ class WebDoors:
                     break
                 if not running:
                     launch()
+                    next_hedge = time.monotonic() + hedge_after
                     continue
                 if winner is not None:
                     # Only a door clearly stronger than the current winner is still worth waiting for.
@@ -548,8 +565,12 @@ class WebDoors:
                     except asyncio.CancelledError:
                         continue
                     except RuntimeError as exc:
-                        errors.append(f"{door.label}: {exc}")
-                        self._note_failure(door, str(exc))
+                        message = str(exc)
+                        errors.append(f"{door.label}: {message}")
+                        if classify_door_error(message) == "network":
+                            network_failures.append((door, message))
+                        else:
+                            self._note_failure(door, message)
                         continue
                     self._note_success(door, time.monotonic() - begun[door.id])
                     if winner is None or door.strength > winner[1].strength + TIER_MARGIN:
@@ -566,6 +587,10 @@ class WebDoors:
             result, door = winner
             return WebAnswer(result=result, door=door, seconds=round(time.monotonic() - started, 1), errors=errors)
         finally:
+            if network_failures:
+                correlated = len(network_failures) >= 2
+                for failed_door, message in network_failures:
+                    self._note_failure(failed_door, message, skip_rest=correlated)
             for task in running:
                 task.cancel()
 

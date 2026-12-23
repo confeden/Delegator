@@ -47,8 +47,9 @@
       sendHidesWhileBusy: true,
       answer: ".chat-assistant",
       user: ".chat-user",
-      strip: ".thinking-chain-container,[class*='thinking']",
+      strip: ".thinking-chain-container,[class*='thinking'],[class*='task-file'],[class*='taskFile'],[class*='file-list'],[class*='attachment']",
       picker: '[aria-label="Select a model"]',
+      modelFamily: { pattern: /\bGLM-(\d+(?:\.\d+)*)/i, exclude: /flash|air|lite|\d+(?:\.\d+)*v\b/i },
       models: [/GLM-5\.3(?![\w-]*flash)/i, /GLM-5(?![\w.-]*flash)/i],
     },
     qwen: {
@@ -58,6 +59,7 @@
       user: "[class*='user-message'],[class*='chat-user']",
       strip: "[class*='think'],[class*='reasoning']",
       picker: '[aria-label="Select Model"]',
+      modelFamily: { pattern: /\bQwen(\d+(?:\.\d+)*)[\s-]*Max/i },
       models: [/Qwen3\.8-Max/i, /Qwen[\d.]+-Max/i],
     },
     deepseek: {
@@ -401,16 +403,15 @@
   // The strongest model the page offers. Never a reason to fail: the page's default still answers,
   // and the reply reports what really ran.
   async function chooseModel(site) {
-    if (!site.picker || !site.models?.length) return;
+    if (!site.picker || (!site.models?.length && !site.modelFamily)) return;
     // The picker renders after the composer does, later still in a background tab.
     const until = Date.now() + 5000;
     while (!query(site.picker).length && Date.now() < until) await sleep(150);
+    if (!query(site.picker).length) return;
     const pickerText = () => (query(site.picker)[0]?.innerText || "").replace(/\s+/g, " ").trim();
     const rowText = (element) => (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim();
     const rowsOf = () => (site.rows ? query(site.rows) : menuRows());
-    if (!query(site.picker).length || site.models[0].test(pickerText())) return;
-    for (const pattern of site.models) {
-      if (pattern.test(pickerText())) return;
+    const ensureRowsOpen = async () => {
       if (!rowsOf().length) {
         openMenu(query(site.picker)[0]);
         await sleep(600);
@@ -421,17 +422,48 @@
       }
       const rows = rowsOf();
       menuSeen = rows.map(rowText).map((text) => text.slice(0, 40)).slice(0, 12).join(" | ");
-      const row = rows.find((element) => pattern.test(rowText(element)));
-      if (!row) continue;
+      return rows;
+    };
+    const clickRowAndCheck = async (row, matches) => {
       row.click();
       await sleep(400);
-      if (!pattern.test(pickerText())) {
+      if (!matches(pickerText())) {
         await trustedClickOn(row).catch(() => {});
         await sleep(400);
       }
-      if (pattern.test(pickerText())) return;
+      if (matches(pickerText())) return true;
       await trusted("key", { key: "Escape" }).catch(() => {});
       await sleep(300);
+      return false;
+    };
+
+    if (site.modelFamily && MODELS?.pickHighestVersionIndex) {
+      const { pattern, exclude } = site.modelFamily;
+      const rows = await ensureRowsOpen();
+      const labels = rows.map(rowText);
+      const bestIdx = MODELS.pickHighestVersionIndex(labels, pattern, exclude);
+      if (bestIdx >= 0) {
+        const targetScore = MODELS.parseNumericVersion(labels[bestIdx], pattern, exclude);
+        const matchesBest = (text) => MODELS.parseNumericVersion(text, pattern, exclude) === targetScore;
+        if (matchesBest(pickerText())) {
+          if (rowsOf().length) {
+            await trusted("key", { key: "Escape" }).catch(() => {});
+            await sleep(200);
+          }
+          return;
+        }
+        if (await clickRowAndCheck(rows[bestIdx], matchesBest)) return;
+      }
+    }
+
+    if (site.models?.length && !site.models[0].test(pickerText())) {
+      for (const pattern of site.models) {
+        if (pattern.test(pickerText())) return;
+        const rows = await ensureRowsOpen();
+        const row = rows.find((element) => pattern.test(rowText(element)));
+        if (!row) continue;
+        if (await clickRowAndCheck(row, (text) => pattern.test(text))) return;
+      }
     }
     if (rowsOf().length) {
       await trusted("key", { key: "Escape" }).catch(() => {});
@@ -523,7 +555,8 @@
 
   async function waitForAnswer(site, promptHead, maxWaitMs, prompt, anchor = null) {
     const started = Date.now();
-    const deadline = turnStartedAt + Math.min(Math.max(Number(maxWaitMs) || 360000, 60000), 900000);
+    const requestedWaitMs = Number(maxWaitMs) > 0 ? Number(maxWaitMs) : 360000;
+    const deadline = turnStartedAt + Math.min(Math.max(requestedWaitMs, Math.min(60000, requestedWaitMs)), 900000);
     let lifeAt = Date.now();
     const observer = new MutationObserver(() => { lifeAt = Date.now(); });
     observer.observe(document.body, { subtree: true, childList: true, characterData: true });
@@ -561,7 +594,12 @@
           if (notice) throw new Error(`QUOTA: ${notice}`);
         }
         if (best && site.failure?.test(best)) throw new Error(`Сайт вернул ошибку: ${best.slice(0, 200)}`);
-        if (best && best.length < 300 && BUSY_TEXT.test(best)) throw new Error(`SLOW: сайт занят: ${best.slice(0, 200)}`);
+        const classifiedError = MODELS?.classifyShortSiteError
+          ? MODELS.classifyShortSiteError(best, site.quotaText)
+          : (best && best.length < 300 && BUSY_TEXT.test(best)
+              ? `SLOW: сайт занят: ${best.slice(0, 200)}`
+              : (best && site.quotaText?.test(best) && best.length < 400 ? `QUOTA: ${best.slice(0, 200)}` : ""));
+        if (classifiedError) throw new Error(classifiedError);
         if (best && sendBusy(site)) busySeen = true;
         if (Date.now() - beatAt >= 15000) {
           beatAt = Date.now();
@@ -573,7 +611,6 @@
         const quiet = Date.now() - changedAt;
         // A one-word answer gets a longer look: it may be the first word of a slow stream.
         const needed = best.length < 40 ? STABLE_MS * 2 : STABLE_MS;
-        if (best && site.quotaText?.test(best) && best.length < 400) throw new Error(`QUOTA: ${best.slice(0, 200)}`);
         const stopped = !isGenerating() && !site.running?.() && !thinking;
         if (best && quiet >= needed && stopped && (!sendBusy(site) || quiet >= BUSY_CEILING_MS)) return best;
         // A page that says it is thinking is alive, however still it sits: GLM-5.3 thought for over two
@@ -752,9 +789,11 @@
     const text = site.lineBreak ? String(task.text || "").replace(/\r?\n/g, site.lineBreak) : String(task.text || "");
     // The first line only: pages collapse or restyle what follows it.
     const promptHead = text.trim().split(site.lineBreak || "\n")[0].trim().slice(0, 40);
+    if (aborted) throw new Error("ABORTED: другая дверь ответила раньше.");
     void phase("ввод запроса");
     const composer = await typePrompt(site, text);
     linesTyped = ((composer.value ?? composer.innerText ?? "").match(/\n/g) || []).length;
+    if (aborted) throw new Error("ABORTED: другая дверь ответила раньше.");
     void phase("отправка");
     if (paywall()) throw new Error(`QUOTA: ${paywall()}`);
     await pressSend(site, composer, promptHead, text);

@@ -1,4 +1,21 @@
-# Delegator Gemini Bridge changes
+# Delegator Web changes
+
+## 0.24.8
+
+- Add Gemini 4 Helium («Гелий») support and Russian localized element aliases across model matching, ranking (`Carbon > Neon > Argon > Helium > Hydrogen`), and AI Studio regexes.
+- Detect Gemini geo-block landing pages (`GEO:`) and stop retrying missing pickers down the ladder.
+
+## 0.24.7
+
+- Add `cleanGeminiAnswer` to unwrap A/B preference comparison cards (Ответ А / Response A) and strip inline `<FollowUp .../>` tags.
+- Add `task.debug` live menu inspector returning all model rows, lock flags, rankings, and reasoning submenu rows.
+
+## 0.24.6
+
+- Rename the extension from «Delegator Gemini Bridge» to «Delegator Web» while keeping `extensions/gemini-web-bridge` on disk so existing unpacked installs auto-reload without re-adding.
+- Update Gemini Web selectors for Gemini 4's React/Base-UI DOM (`[data-test-id="user-query"]`, `[data-test-id="model-response"]`, `[data-test-id="stop-button"]`, `[data-test-id="new-chat-button"]`) via Shadow-DOM-aware queries.
+- Skip locked/upsell model rows (`lock ...`, `aria-haspopup="dialog"`, `upsell` test ids) in `isLimitedRow` so `best` selects unlocked `4 Neon` cleanly.
+- Open the Base-UI reasoning submenu with `focus()` + `ArrowRight` (falling back safely to default level without throwing), strip Material Icon prefixes (`check_small`, `lock`), and guard `pollQueue` against transient reloads and `pagehide` races.
 
 ## 0.24.1
 

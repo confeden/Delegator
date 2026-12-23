@@ -38,7 +38,7 @@ def gemini_web_flags() -> tuple[bool, bool]:
 # level; the extension ranks the rows, so a new Gemini release needs no update.
 DEFAULT_WEB_MODEL = "best"
 DEFAULT_WEB_REASONING = "best"
-_MODEL_IDS = {"best", "carbon", "neon", "argon", "hydrogen", "3.1-pro", "3.8-flash", "3.5-flash-lite"}
+_MODEL_IDS = {"best", "carbon", "neon", "argon", "helium", "hydrogen", "3.1-pro", "3.8-flash", "3.5-flash-lite"}
 _REASONING_IDS = {"best", "xhigh", "high", "medium", "low", "auto"}
 
 # When a model's quota is spent the bridge moves on to the next one of THIS list.
@@ -57,14 +57,14 @@ def _alias_version(name: str, default: float) -> float:
 
 
 def web_fallback_order() -> tuple[str, ...]:
-    """Carbon, Neon, Argon, Hydrogen, then Flash and Pro by number: Flash goes first only while its
+    """Carbon, Neon, Argon, Helium, Hydrogen, then Flash and Pro by number: Flash goes first only while its
     number is above Pro's, otherwise Pro goes first. Flash-Lite is always last. The numbers come from
     `gemini_alias_versions`, so a new release moves the order."""
     flash = _alias_version("flash", 3.8)
     pro = _alias_version("pro", 3.1)
     if flash > pro:
-        return ("carbon", "neon", "argon", "hydrogen", "3.8-flash", "3.1-pro", "3.5-flash-lite")
-    return ("carbon", "neon", "argon", "hydrogen", "3.1-pro", "3.8-flash", "3.5-flash-lite")
+        return ("carbon", "neon", "argon", "helium", "hydrogen", "3.8-flash", "3.1-pro", "3.5-flash-lite")
+    return ("carbon", "neon", "argon", "helium", "hydrogen", "3.1-pro", "3.8-flash", "3.5-flash-lite")
 def model_ladder(model: str, *, no_lite: bool = False) -> list[str]:
     """The models to try, in order, for what «Интеграция → Web» says. One list for Gemini and AI Studio."""
     wanted = model.split("/", 1)[1] if model.startswith("gemini-web/") else model
@@ -86,10 +86,11 @@ SLOW_COOLDOWN_SEC = 20 * 60  # a model that stalled on one prompt is not asked a
 UNAVAILABLE_COOLDOWN_SEC = 10 * 60  # a model missing from the menu may come back with the next page load
 _PLAN_TIER_NOISE = re.compile(r"google\s+ai\s+(?:pro|ultra|plus)", re.I)
 _LABEL_TO_ID = (
-    ("argon", re.compile(r"argon", re.I)),
-    ("carbon", re.compile(r"carbon", re.I)),
-    ("neon", re.compile(r"neon", re.I)),
-    ("hydrogen", re.compile(r"hydrogen", re.I)),
+    ("argon", re.compile(r"argon|аргон", re.I)),
+    ("carbon", re.compile(r"carbon|углерод", re.I)),
+    ("neon", re.compile(r"neon|неон", re.I)),
+    ("helium", re.compile(r"helium|гели[йяюе]", re.I)),
+    ("hydrogen", re.compile(r"hydrogen|водород", re.I)),
     ("3.5-flash-lite", re.compile(r"flash[\s-]*lite", re.I)),
     ("3.8-flash", re.compile(r"flash", re.I)),
     ("3.1-pro", re.compile(r"\bpro\b", re.I)),
@@ -114,7 +115,7 @@ def classify_failure(message: str) -> str:
         return "slow"
     if "не ответил вовремя" in text:  # the extension went silent altogether: same as a frozen model
         return "slow"
-    if "В меню Gemini нет модели" in text or "Gemini не выбрал модель" in text or "Не найден выбор модели" in text:
+    if "В меню Gemini нет модели" in text or "Gemini не выбрал модель" in text:
         return "unavailable"
     return ""
 
@@ -190,6 +191,7 @@ class GeminiWebBridge:
         timeout_sec: float = 300,
         files: list[dict[str, str]] | None = None,
         no_lite: bool = False,
+        debug: bool = False,
     ) -> ProviderResult:
         """One turn, with a way down the model ladder when a model's quota is spent.
 
@@ -205,6 +207,8 @@ class GeminiWebBridge:
         now = time.monotonic()
         resting = {key for key, until in self.exhausted.items() if until > now}
         candidates = [entry for entry in ladder if entry not in resting] or ladder[-1:]
+        if debug:
+            candidates = candidates[:1]
         budget_end = now + timeout_sec  # one budget for the whole ladder, not per model
         last_error: RuntimeError | None = None
         for position, entry in enumerate(candidates):
@@ -219,9 +223,10 @@ class GeminiWebBridge:
                     raise last_error or RuntimeError("Gemini Web: время на запрос вышло до ответа.")
                 tries += 1
                 try:
+                    extra = {"debug": True} if debug else {}
                     result = await self._request_once(
                         text=text, model=f"gemini-web/{entry}", reasoning=reasoning, mode=mode,
-                        timeout_sec=remaining, files=files, no_lite=no_lite,
+                        timeout_sec=remaining, files=files, no_lite=no_lite, **extra,
                     )
                 except RuntimeError as exc:
                     kind = classify_failure(str(exc))
@@ -257,6 +262,7 @@ class GeminiWebBridge:
         timeout_sec: float = 300,
         files: list[dict[str, str]] | None = None,
         no_lite: bool = False,
+        debug: bool = False,
     ) -> ProviderResult:
         if not gemini_web_flags()[0]:
             raise RuntimeError(
@@ -264,7 +270,7 @@ class GeminiWebBridge:
             )
         if not self.is_connected():
             raise RuntimeError(
-                "Расширение Gemini Bridge не подключено. Оно открывает Gemini само; "
+                "Расширение Delegator Web не подключено. Оно открывает Gemini само; "
                 "убедитесь, что Chrome запущен и расширение установлено и включено."
             )
         request_id = uuid.uuid4().hex
@@ -281,6 +287,7 @@ class GeminiWebBridge:
             # Files the page attaches before the text (name, mime, data_base64).
             "files": files or [],
             "no_lite": no_lite,
+            "debug": debug,
             # How long the extension may keep waiting for a model that is still alive.
             "max_wait_ms": int(min(timeout_sec, MAX_ALIVE_WAIT_SEC) * 1000),
         })
@@ -290,7 +297,7 @@ class GeminiWebBridge:
             step = self.phase.get("phase") or "нет данных"
             raise RuntimeError(
                 f"Gemini Web не ответил вовремя (последний шаг расширения: {step}). Проверьте, что "
-                "расширение Delegator Gemini Bridge включено и вкладка Gemini открыта в Chrome."
+                "расширение Delegator Web включено и вкладка Gemini открыта в Chrome."
             ) from exc
         finally:
             self._pending.pop(request_id, None)

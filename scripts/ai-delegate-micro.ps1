@@ -69,12 +69,33 @@ if ([string]::IsNullOrWhiteSpace($env:CODEX_DELEGATE_LANGUAGE) -and -not [string
 }
 
 $settings = Read-Settings
+$microPreferred = @(
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode/nemotron-3.5-lightning-free",
+    "opencode/mimo-v2.6-flash-free"
+)
+$microFallback = $microPreferred[0]
+try {
+    if ($script:DelegatorAppConfigFile -and (Test-Path -LiteralPath $script:DelegatorAppConfigFile)) {
+        $cfg = Get-Content -LiteralPath $script:DelegatorAppConfigFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $enabledOc = @($cfg.enabled_opencode_models | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        if ($enabledOc.Count -gt 0) {
+            $picked = $microPreferred | Where-Object { $enabledOc -contains $_ } | Select-Object -First 1
+            if ($picked) {
+                $microFallback = [string]$picked
+            } else {
+                $quick = $enabledOc | Where-Object { $_ -match "(?i)(flash|lite|mini|fast|lightning|turbo|haiku|small)" } | Select-Object -First 1
+                $microFallback = if ($quick) { [string]$quick } else { [string]$enabledOc[0] }
+            }
+        }
+    }
+} catch {}
 $microModel = if (-not [string]::IsNullOrWhiteSpace($Model)) {
     $Model
 } elseif ($settings -and $settings.microModel) {
     [string]$settings.microModel
 } else {
-    "opencode/deepseek-v4-flash-free"
+    $microFallback
 }
 $maxPromptChars = if ($settings -and $settings.microMaxPromptChars) { [int]$settings.microMaxPromptChars } else { 100000 }
 $maxAnswerChars = if ($settings -and $settings.microMaxAnswerChars) { [int]$settings.microMaxAnswerChars } else { 1600 }

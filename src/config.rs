@@ -479,7 +479,7 @@ pub struct AppConfig {
     #[serde(default)]
     pub gemini_web_enabled: bool,
     /// Which model of the Gemini web chat answers: `best` (the newest one in
-    /// the page's own menu), or one of `carbon`, `neon`, `hydrogen`, `argon`,
+    /// the page's own menu), or one of `carbon`, `neon`, `argon`, `helium`, `hydrogen`,
     /// `3.1-pro`, `3.8-flash`, `3.5-flash-lite`. The Core and the Chrome extension read the same word.
     #[serde(default = "default_web_best")]
     pub gemini_web_model: String,
@@ -1650,12 +1650,13 @@ fn default_opencode_models() -> Vec<String> {
         // config v10 with the model missing.
         UNIVERSAL_FREE_MODEL,
         "opencode/big-pickle",
-        "opencode/deepseek-v4-flash-free",
-        "opencode/laguna-s-2.1-free",
-        "opencode/ling-3.0-flash-free",
-        "opencode/mimo-v2.5-free",
-        "opencode/nemotron-3-ultra-free",
-        "opencode/north-mini-code-free",
+        "opencode/deepseek-v4.1-flash-free",
+        "opencode/hy4-flash-free",
+        "opencode/iceman-free",
+        "opencode/mimo-v2.6-flash-free",
+        "opencode/nemotron-3.5-lightning-free",
+        "opencode/nemotron-3.5-super-vl-free",
+        "opencode/tidepool-alpha-free",
     ]
     .into_iter()
     .map(str::to_string)
@@ -2236,17 +2237,18 @@ mod tests {
             .enabled_opencode_models
             .retain(|model| model != "opencode/big-pickle");
 
-        // The live CLI listing from opencode v1.18.15: big-pickle still
-        // there, ling-3.0-flash-free gone, two brand-new free models.
+        // The live CLI listing: big-pickle still there, iceman-free retired,
+        // two brand-new free models.
         let discovered: Vec<String> = [
             "opencode/big-pickle",
-            "opencode/deepseek-v4-flash-free",
-            "opencode/laguna-s-2.1-free",
-            "opencode/ling-3.0-tiny-free",
-            "opencode/longcat-2.0-free",
-            "opencode/mimo-v2.5-free",
-            "opencode/nemotron-3-ultra-free",
-            "opencode/north-mini-code-free",
+            "opencode/deepseek-v4.1-flash-free",
+            "opencode/hy4-flash-free",
+            "opencode/mimo-v2.6-flash-free",
+            "opencode/nemotron-3.5-lightning-free",
+            "opencode/nemotron-3.5-super-vl-free",
+            "opencode/tidepool-alpha-free",
+            "opencode/ling-3.1-flash-free",
+            "opencode/muse-ember-1.1-free",
         ]
         .into_iter()
         .map(str::to_string)
@@ -2255,7 +2257,10 @@ mod tests {
         assert!(config.sync_opencode_catalog(&discovered));
 
         // New free models are auto-enabled and remembered.
-        for new_model in ["opencode/ling-3.0-tiny-free", "opencode/longcat-2.0-free"] {
+        for new_model in [
+            "opencode/ling-3.1-flash-free",
+            "opencode/muse-ember-1.1-free",
+        ] {
             assert!(config
                 .enabled_opencode_models
                 .contains(&new_model.to_string()));
@@ -2266,10 +2271,10 @@ mod tests {
         // The retired alias is pruned everywhere.
         assert!(!config
             .enabled_opencode_models
-            .contains(&"opencode/ling-3.0-flash-free".to_string()));
+            .contains(&"opencode/iceman-free".to_string()));
         assert!(!config
             .known_opencode_models
-            .contains(&"opencode/ling-3.0-flash-free".to_string()));
+            .contains(&"opencode/iceman-free".to_string()));
         // The user-unchecked model stays known but NOT enabled.
         assert!(!config
             .enabled_opencode_models

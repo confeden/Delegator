@@ -83,14 +83,24 @@ struct OpenRouterPricing {
 
 /// Last-known Zen free lineup, used only when `opencode models` cannot be
 /// run; the live CLI listing is the source of truth.
-const OPENCODE_FREE_MODELS: [(&str, &str); 7] = [
+const OPENCODE_FREE_MODELS: [(&str, &str); 8] = [
     ("opencode/big-pickle", "Big Pickle"),
-    ("opencode/deepseek-v4-flash-free", "DeepSeek V4 Flash Free"),
-    ("opencode/laguna-s-2.1-free", "Laguna S 2.1 Free"),
-    ("opencode/ling-3.0-flash-free", "Ling-3.0-flash Free"),
-    ("opencode/mimo-v2.5-free", "MiMo V2.5 Free"),
-    ("opencode/nemotron-3-ultra-free", "Nemotron 3 Ultra Free"),
-    ("opencode/north-mini-code-free", "North Mini Code Free"),
+    (
+        "opencode/deepseek-v4.1-flash-free",
+        "DeepSeek V4.1 Flash Free",
+    ),
+    ("opencode/hy4-flash-free", "Hy4 Flash Free"),
+    ("opencode/iceman-free", "Iceman Free"),
+    ("opencode/mimo-v2.6-flash-free", "MiMo V2.6 Flash Free"),
+    (
+        "opencode/nemotron-3.5-lightning-free",
+        "Nemotron 3.5 Lightning Free",
+    ),
+    (
+        "opencode/nemotron-3.5-super-vl-free",
+        "Nemotron 3.5 Super VL Free",
+    ),
+    ("opencode/tidepool-alpha-free", "Tidepool Alpha Free"),
 ];
 
 #[cfg(target_os = "windows")]
@@ -108,8 +118,12 @@ const OPENCODE_CLI_TIMEOUT: Duration = Duration::from_secs(60);
 /// the owner measured it as stronger than what `gemini-pro-latest` currently
 /// resolves to (3.1 Pro). Image / TTS / live-audio / customtools variants are
 /// deliberately absent — they cannot answer a delegation.
-const GEMINI_DELEGATE_MODELS: [(&str, &str); 11] = [
+const GEMINI_DELEGATE_MODELS: [(&str, &str); 15] = [
+    ("gemini-4-carbon", "Gemini 4 Carbon"),
+    ("gemini-4-neon", "Gemini 4 Neon"),
     ("gemini-4-argon", "Gemini 4 Argon"),
+    ("gemini-4-helium", "Gemini 4 Helium"),
+    ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
     ("gemini-3.8-flash", "Gemini 3.8 Flash"),
     ("gemini-3.7-flash", "Gemini 3.7 Flash"),
     ("gemini-3.6-flash", "Gemini 3.6 Flash"),
@@ -677,25 +691,33 @@ mod tests {
     #[test]
     fn newest_models_can_be_enabled() {
         let methods = vec!["generateContent".to_string()];
-        assert!(is_delegate_compatible_gemini_model(
+        for id in [
+            "gemini-4-carbon",
+            "gemini-4-neon",
             "gemini-4-argon",
-            &methods
-        ));
-        assert!(is_delegate_compatible_gemini_model(
+            "gemini-4-helium",
+            "gemini-4-hydrogen",
             "gemini-3.8-flash",
-            &methods
-        ));
+        ] {
+            assert!(
+                is_delegate_compatible_gemini_model(id, &methods),
+                "{id} must be enableable"
+            );
+        }
     }
 
     #[test]
     fn builtin_opencode_models_match_current_free_aliases() {
         let models = builtin_opencode_models();
-        assert_eq!(models.len(), 7);
+        assert_eq!(models.len(), 8);
         assert!(models.iter().all(|model| model.is_free));
         assert!(models.iter().any(|model| model.id == "opencode/big-pickle"));
         assert!(models
             .iter()
-            .any(|model| model.id == "opencode/ling-3.0-flash-free"));
+            .any(|model| model.id == "opencode/deepseek-v4.1-flash-free"));
+        assert!(models
+            .iter()
+            .any(|model| model.id == "opencode/hy4-flash-free"));
     }
 
     #[test]
@@ -823,12 +845,12 @@ opencode/deepseek-v4-flash-free
     #[test]
     fn display_names_prefer_curated_then_title_case_the_slug() {
         assert_eq!(
-            opencode_display_name("opencode/deepseek-v4-flash-free"),
-            "DeepSeek V4 Flash Free"
+            opencode_display_name("opencode/deepseek-v4.1-flash-free"),
+            "DeepSeek V4.1 Flash Free"
         );
         assert_eq!(
-            opencode_display_name("opencode/ling-3.0-tiny-free"),
-            "Ling 3.0 Tiny Free"
+            opencode_display_name("opencode/mimo-v2.6-flash-free"),
+            "MiMo V2.6 Flash Free"
         );
         assert_eq!(
             opencode_display_name("opencode/longcat-2.0-free"),
@@ -849,7 +871,7 @@ opencode/deepseek-v4-flash-free
             source: OpenCodeCatalogSource::LiveCli,
         };
         let ids = live.zen_ids_for_sync().expect("live catalog offers ids");
-        assert_eq!(ids.len(), 7);
+        assert_eq!(ids.len(), 8);
         assert!(ids.iter().all(|id| id.starts_with("opencode/")));
     }
 

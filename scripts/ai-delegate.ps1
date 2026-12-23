@@ -163,9 +163,9 @@ $script:DelegateRequestId = $env:DELEGATOR_REQUEST_ID
 # when nothing is enabled the caller must skip the stage cleanly instead of
 # spawning a doomed subprocess.
 $script:TriageModelPreference = @(
-    "opencode/deepseek-v4-flash-free",
-    "opencode/ling-3.0-tiny-free",
-    "opencode/mimo-v2.5-free"
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode/nemotron-3.5-lightning-free",
+    "opencode/mimo-v2.6-flash-free"
 )
 
 function Get-ZenCatalogStrengthMap {
@@ -418,7 +418,7 @@ function Get-CallerEffortPenalty {
     # an effort level, `low-latency-v2` is a model name.
     param([string]$ModelId)
     if ([string]::IsNullOrWhiteSpace($ModelId)) { return 0 }
-    if ([string]$ModelId -match '(?i)[-_:\s]((?:x)?high|minimal|low|medium|max)$') {
+    if ([string]$ModelId -match '(?i)[-_:\s\(]+((?:x)?high|minimal|low|medium|max)\)?$') {
         $token = $Matches[1].ToLowerInvariant()
         if ($script:DelegateEffortPenalty.ContainsKey($token)) {
             return [int]$script:DelegateEffortPenalty[$token]
@@ -679,7 +679,7 @@ function Get-BackendFallbackModel {
     #>
     param([string]$BackendName, [string[]]$Enabled)
     $preferred = ""
-    if ($BackendName -eq "opencode") { $preferred = "opencode/deepseek-v4-flash-free" }
+    if ($BackendName -eq "opencode") { $preferred = "opencode/deepseek-v4.1-flash-free" }
 
     $list = @(@($Enabled) |
         Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
@@ -955,10 +955,10 @@ function Get-GeminiAliasVersion {
 
 function Get-GeminiModelScore {
     <#
-      Ranks a Google model id. Higher is stronger. The order is the owner's rule,
-      for the API keys and the web door alike:
+      Ranks a Google model id. Higher is stronger. The order is the owner's rule
+      (D16, extended by D21), for the API keys and the web door alike:
 
-        1. Argon, when it is enabled.
+        1. Gemini 4 tiers when enabled: Carbon > Neon > Argon > Helium > Hydrogen.
         2. Flash, but only while its number is ABOVE Pro's.
         3. Pro.
         4. Flash, when its number is not above Pro's (between Pro and Flash-Lite).
@@ -973,19 +973,27 @@ function Get-GeminiModelScore {
 
     $id = ([string]$ModelId).ToLowerInvariant()
     $family = if ($id -match "flash-?lite" -or $id -match "\blite\b") { "flash-lite" }
-              elseif ($id -match "argon") { "argon" }
+              elseif ($id -match "\bcarbon\b") { "carbon" }
+              elseif ($id -match "\bneon\b") { "neon" }
+              elseif ($id -match "\bargon\b") { "argon" }
+              elseif ($id -match "\bhelium\b") { "helium" }
+              elseif ($id -match "\bhydrogen\b") { "hydrogen" }
               elseif ($id -match "\bpro\b") { "pro" }
               else { "flash" }
     $generation = 0.0
     if ($id -match "gemini-(\d+(?:\.\d+)?)") { $generation = [double]$Matches[1] }
     # A `-latest` alias has no number of its own: the GUI's catalog read supplies it.
     $number = $generation
-    if ($number -le 0 -and $family -ne "argon") { $number = Get-GeminiAliasVersion $family }
+    if ($number -le 0 -and $family -notin @("carbon", "neon", "argon", "helium", "hydrogen")) { $number = Get-GeminiAliasVersion $family }
     $proNumber = Get-GeminiAliasVersion "pro"
     if ($generation -gt 0 -and $family -eq "pro") { $proNumber = $generation }
 
     $tier = switch ($family) {
-        "argon"      { 5 }
+        "carbon"     { 9 }
+        "neon"       { 8 }
+        "argon"      { 7 }
+        "helium"     { 6 }
+        "hydrogen"   { 5 }
         "flash-lite" { 1 }
         "pro"        { 3 }
         default      {
@@ -1983,7 +1991,7 @@ function Get-OrchestratorModel {
     # default here is a lossy compressor placed on top of the best candidate,
     # so the strongest enabled model wins. The old preference order stays as
     # the fallback when nothing is enabled or everything is cooling down.
-    param([string]$Preferred = "opencode/deepseek-v4-flash-free")
+    param([string]$Preferred = "opencode/deepseek-v4.1-flash-free")
 
     $strongest = Get-StrongEnabledModel
     if (-not [string]::IsNullOrWhiteSpace($strongest)) { return $strongest }
@@ -3596,12 +3604,37 @@ function Test-LightWebTask {
     return -not (Test-HeavyTaskText $Text)
 }
 
+function Invoke-CoreJsonGet {
+    param([string]$Uri, [int]$TimeoutSec = 3)
+    $response = Invoke-WebRequest -Uri $Uri -Method Get -TimeoutSec $TimeoutSec -UseBasicParsing
+    return ([System.Text.Encoding]::UTF8.GetString($response.RawContentStream.ToArray()) | ConvertFrom-Json)
+}
+
+function Read-CoreErrorMessage {
+    param($ErrorRecord)
+    try {
+        $resp = $ErrorRecord.Exception.Response
+        if ($resp) {
+            $stream = $resp.GetResponseStream()
+            if ($stream) {
+                $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::UTF8)
+                try {
+                    $raw = $reader.ReadToEnd()
+                    if (-not [string]::IsNullOrWhiteSpace($raw)) { return $raw }
+                } finally { $reader.Dispose() }
+            }
+        }
+    } catch {}
+    if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) { return [string]$ErrorRecord.ErrorDetails.Message }
+    return [string]$ErrorRecord.Exception.Message
+}
+
 function Get-WebDoorsState {
     # Read once per run: a request's route does not change while it is being decided.
     if ($script:WebDoorsRead) { return $script:WebDoorsState }
     $script:WebDoorsRead = $true
     $script:WebDoorsState = $null
-    try { $script:WebDoorsState = Invoke-RestMethod -Uri "http://127.0.0.1:1380/api/web/doors" -TimeoutSec 3 } catch {}
+    try { $script:WebDoorsState = Invoke-CoreJsonGet -Uri "http://127.0.0.1:1380/api/web/doors" -TimeoutSec 3 } catch {}
     return $script:WebDoorsState
 }
 
@@ -3609,7 +3642,7 @@ function Get-WebBestStrength {
     # DPR of the strongest door that could answer now; 0 when none. Only the state already known or
     # cheaply read: never a wait for the extension.
     $state = Get-WebDoorsState
-    if ($null -eq $state -or $state.paused) { return 0 }
+    if ($null -eq $state -or $state.paused -or -not $state.connected) { return 0 }
     $usable = @($state.doors | Where-Object { $_.enabled -and [int]$_.resting_sec -eq 0 })
     if ($usable.Count -eq 0) { return 0 }
     return [int](($usable | Measure-Object -Property strength -Maximum).Maximum)
@@ -3630,7 +3663,7 @@ function Test-WebDoorsUp {
     for ($wait = 0; $wait -lt $patience; $wait++) {
         Start-Sleep -Seconds 1
         try {
-            if ((Invoke-RestMethod -Uri "http://127.0.0.1:1380/api/web/doors" -TimeoutSec 3).connected) {
+            if ((Invoke-CoreJsonGet -Uri "http://127.0.0.1:1380/api/web/doors" -TimeoutSec 3).connected) {
                 $script:WebUp = $true
                 return $true
             }
@@ -3670,7 +3703,7 @@ function Invoke-WebTurn {
         return $answer
     } catch {
         $why = $_.Exception.Message
-        if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $why = $_.ErrorDetails.Message }
+        $why = Read-CoreErrorMessage $_
         [Console]::Error.WriteLine("[Delegator] Web failed ($why), using the usual models")
         Write-DelegateMetric -Stage "web" -Backend "web" -LatencyMs $webSw.ElapsedMilliseconds -Status "failed"
         return $null
@@ -4177,12 +4210,14 @@ switch ($Command) {
                 }
             }
             $extras = @(
-                "opencode/deepseek-v4-flash-free",
-                "opencode/nemotron-3-ultra-free",
-                "opencode/laguna-s-2.1-free",
-                "opencode/ling-3.0-flash-free",
-                "opencode/mimo-v2.5-free",
-                "opencode/north-mini-code-free"
+                "opencode/deepseek-v4.1-flash-free",
+                "opencode/nemotron-3.5-super-vl-free",
+                "opencode/hy4-flash-free",
+                "opencode/mimo-v2.6-flash-free",
+                "opencode/nemotron-3.5-lightning-free",
+                "opencode/tidepool-alpha-free",
+                "opencode/iceman-free",
+                "opencode/big-pickle"
             )
             $missing = @($extras | Where-Object { -not $seen.ContainsKey($_) -and -not [bool](Get-ModelSettingValue $_ "disabled") })
             if ($missing.Count -gt 0) {
@@ -4201,7 +4236,7 @@ switch ($Command) {
         } else {
             Write-Output "Gemini routing: native generateContent with DPAPI accounts stored by Delegator; system environment keys are ignored"
             Write-Output "Gemini API catalog: gemini-pro-latest, gemini-flash-latest, gemini-flash-lite-latest"
-            Write-Output "OpenCode default models: opencode/deepseek-v4-flash-free, opencode/nemotron-3-ultra-free, opencode/laguna-s-2.1-free, opencode/ling-3.0-flash-free, opencode/mimo-v2.5-free, opencode/north-mini-code-free (Big Pickle is available but disabled by default)"
+            Write-Output "OpenCode default models: opencode/big-pickle, opencode/deepseek-v4.1-flash-free, opencode/hy4-flash-free, opencode/iceman-free, opencode/mimo-v2.6-flash-free, opencode/nemotron-3.5-lightning-free, opencode/nemotron-3.5-super-vl-free, opencode/tidepool-alpha-free"
         }
     }
 }

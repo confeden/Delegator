@@ -51,8 +51,14 @@
   const DEAD_AFTER_MS = 120000; // no sign of life this long = frozen
 
   function isLimitedRow(row) {
-    return row.getAttribute("aria-disabled") === "true" || row.hasAttribute("disabled")
-      || QUOTA_TEXT.test(normalizedText(row));
+    const text = normalizedText(row);
+    const testId = row.getAttribute("data-test-id") || "";
+    return row.getAttribute("aria-disabled") === "true"
+      || row.hasAttribute("disabled")
+      || row.getAttribute("aria-haspopup") === "dialog"
+      || /upsell/i.test(testId)
+      || /^lock\b/i.test(text)
+      || QUOTA_TEXT.test(text);
   }
 
   function quotaError(detail) {
@@ -94,7 +100,7 @@
 
   // A guest gets a working Gemini with a weak model: a chat that answers does not prove a session.
   function signInShown() {
-    return [...document.querySelectorAll("a,button,[role='button']")].filter(visible)
+    return querySelectorAllDeep('a,button,[role="button"]').filter(visible)
       .some((element) => /^(войти|вход|sign in|log in)$/i.test(element.getAttribute("aria-label") || normalizedText(element)));
   }
 
@@ -111,19 +117,33 @@
   // when it never does say what IS on the page instead of a bare "not found".
   // Measured: a freshly opened background tab showed it after more than 8 s, and that one wait failed
   // every first request of a session over to the next provider.
+  function geoBlocked() {
+    const bodyText = (document.body?.innerText || document.body?.textContent || "").slice(0, 4000);
+    if (/не поддерживается в вашей стране|недоступен в вашей стране|isn't currently supported in your country|not available in your country/i.test(bodyText)) {
+      return true;
+    }
+    if (findComposer()) return false;
+    const labels = querySelectorAllDeep('a,button,[role="button"]').filter(visible)
+      .map((el) => el.getAttribute("aria-label") || normalizedText(el))
+      .join(" | ");
+    return /разработчиков Gemini/i.test(labels) && /Gemini Enterprise/i.test(labels);
+  }
+
   async function requirePicker() {
     if (signInShown()) throw new Error("LOGIN: Gemini просит войти в аккаунт Google.");
+    if (geoBlocked()) throw new Error("GEO: Gemini недоступен в текущем регионе (включите VPN/прокси в Chrome).");
     const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const picker = findModelPicker();
       if (picker) return picker;
       if (signInShown()) throw new Error("LOGIN: Gemini просит войти в аккаунт Google.");
+      if (geoBlocked()) throw new Error("GEO: Gemini недоступен в текущем регионе (включите VPN/прокси в Chrome).");
       await sleep(200);
     }
     const seen = querySelectorAllDeep('button,[role="button"]').filter(visible)
       .map((element) => element.getAttribute("aria-label") || normalizedText(element))
       .filter(Boolean).slice(0, 14).join(" | ");
-    throw new Error(`Не найден выбор модели Gemini (окно ${window.innerWidth}x${window.innerHeight}). Кнопки на странице: ${seen || "нет"}.`);
+    throw new Error(`Не найден выбор модели Gemini (url=${location.href}, окно ${window.innerWidth}x${window.innerHeight}). Кнопки на странице: ${seen || "нет"}.`);
   }
 
   function menuRows() {
@@ -163,18 +183,19 @@
   }
 
   async function startFreshChat() {
-    // A page that holds no answer yet already IS a fresh chat (a window the
-    // extension has just opened, or one it reset itself). Nothing to click.
-    if (!getAnswerNodes().length && findComposer()) return;
+    // A page that holds no turn yet at /app already IS a fresh chat.
+    if (/^\/(?:u\/\d+\/)?app\/?$/.test(location.pathname)
+      && !getAnswerNodes().length && !getUserQueryNodes().length && findComposer()) return;
 
-    const isNewChat = (element) => /^(новый чат|new chat)$/i.test(
-      normalizedText(element) || element.getAttribute("aria-label") || "");
-    const link = [...document.querySelectorAll('a[href*="/app"],button,[role="button"],a')]
+    const cleanLabel = (el) => (MODELS?.stripMenuIcons ? MODELS.stripMenuIcons(normalizedText(el)) : normalizedText(el));
+    const isNewChat = (element) => element.getAttribute("data-test-id") === "new-chat-button"
+      || /^(новый чат|new chat)$/i.test(cleanLabel(element) || element.getAttribute("aria-label") || "")
+      || /^(новый чат|new chat)/i.test(element.getAttribute("aria-label") || "");
+    const link = querySelectorAllDeep('[data-test-id="new-chat-button"],a[href*="/app"],button,[role="button"],a')
       .filter(visible)
-      .find((element) => isNewChat(element)
-        || /^(новый чат|new chat)/i.test(element.getAttribute("aria-label") || ""));
+      .find(isNewChat);
     if (!link) {
-      const seen = [...document.querySelectorAll("a,button,[role='button']")].filter(visible)
+      const seen = querySelectorAllDeep('a,button,[role="button"]').filter(visible)
         .map((element) => element.getAttribute("aria-label") || normalizedText(element))
         .filter(Boolean).slice(0, 14).join(" | ");
       throw new Error(`Не найдена команда «Новый чат» в Gemini (окно ${window.innerWidth}x${window.innerHeight}). На странице: ${seen || "ничего"}.`);
@@ -188,7 +209,7 @@
     // The composer is on screen before AND after the switch, so it proves
     // nothing: wait until the page really is an empty chat at /app.
     await waitFor(
-      () => findComposer() && !getAnswerNodes().length && /^\/(?:u\/\d+\/)?app\/?$/.test(location.pathname),
+      () => findComposer() && !getAnswerNodes().length && !getUserQueryNodes().length && /^\/(?:u\/\d+\/)?app\/?$/.test(location.pathname),
       10000,
       "Gemini не открыл новый чат.",
     );
@@ -278,33 +299,44 @@
     if (!order) throw new Error(`Неизвестный уровень рассуждений: ${reasoning}`);
 
     await openModelMenu();
-    const rowPattern = new RegExp(MODELS.REASONING_ROW.source.slice(1), "i");
-    const parent = findMenuRow((text) => rowPattern.test(text));
-    if (!parent) {
-      // The picked model has no levels; the default is the only choice.
+    const strip = (s) => (MODELS?.stripMenuIcons ? MODELS.stripMenuIcons(s) : s);
+    const parent = findMenuRow((text) => MODELS.REASONING_ROW.test(strip(text)));
+    if (!parent || isLimitedRow(parent)) {
+      // The picked model has no levels (or locked); the default is the only choice.
       await pressMenuKey("Escape");
       return;
     }
-    await trustedClick(parent);
     const levelRow = () => {
       for (const pattern of order) {
-        const row = findMenuRow((text) => pattern.test(text));
-        if (row) return row;
+        const row = findMenuRow((text) => {
+          const clean = strip(text);
+          return !MODELS.REASONING_ROW.test(clean) && pattern.test(clean);
+        });
+        if (row && !isLimitedRow(row)) return row;
       }
       return null;
     };
-    const found = await waitFor(() => levelRow(), 4000, "Gemini не показал уровни рассуждений.")
+    parent.focus?.();
+    await pressMenuKey("ArrowRight");
+    let found = await waitFor(() => levelRow(), 1500, "submenu")
       .then(() => true, () => false);
     if (!found) {
-      if (reasoning !== "best") {
-        await pressMenuKey("Escape");
-        usedReasoning = "";
-        return;
-      }
-      throw new Error("Gemini не показал уровни рассуждений.");
+      await trustedClick(parent);
+      await sleep(300);
+      parent.focus?.();
+      await pressMenuKey("ArrowRight");
+      found = await waitFor(() => levelRow(), 2000, "submenu")
+        .then(() => true, () => false);
+    }
+    if (!found) {
+      await pressMenuKey("Escape");
+      await sleep(100);
+      await pressMenuKey("Escape");
+      usedReasoning = "";
+      return;
     }
     const level = levelRow();
-    const words = normalizedText(level).split(" ");
+    const words = strip(normalizedText(level)).split(" ").filter(Boolean);
     usedReasoning = /^(очень|extra|very)$/i.test(words[0] || "") && words[1]
       ? `${words[0]} ${words[1]}`
       : (words[0] || "");
@@ -314,7 +346,7 @@
   }
 
   function findComposer() {
-    const candidates = [...document.querySelectorAll('[contenteditable="true"],textarea')]
+    const candidates = querySelectorAllDeep('[contenteditable="true"],textarea')
       .filter(visible)
       .filter((element) => !element.classList.contains("ql-clipboard") && element.getAttribute("tabindex") !== "-1");
     const textboxes = candidates.filter((element) => element instanceof HTMLTextAreaElement || element.getAttribute("role") === "textbox");
@@ -330,10 +362,14 @@
     throw new Error(errorText);
   }
 
+  function getUserQueryNodes() {
+    return querySelectorAllDeep('user-query,[data-test-id="user-query"]').filter(visible);
+  }
+
   function getAnswerNodes() {
-    const responses = [...document.querySelectorAll("model-response")].filter(visible);
+    const responses = querySelectorAllDeep('model-response,[data-test-id="model-response"]').filter(visible);
     if (responses.length) return responses;
-    return [...document.querySelectorAll(".markdown-main-panel")].filter(visible);
+    return querySelectorAllDeep(".markdown-main-panel").filter(visible);
   }
 
   // innerText flattens the answer: code loses its fences ("Pythonfrom x import y"),
@@ -357,7 +393,12 @@
       return "\n\n" + FENCE + (/^[\w+#.-]{1,20}$/.test(language) ? language : "") + "\n" + code + "\n" + FENCE + "\n\n";
     }
     if (tag === "br") return "\n";
-    if (["script", "style", "button", "mat-icon", "svg"].includes(tag)) return "";
+    if (["script", "style", "button", "mat-icon", "svg", "model-thoughts"].includes(tag)) return "";
+    if (node.getAttribute("role") === "toolbar") return "";
+    if (/thought|thinking/i.test(node.getAttribute("data-test-id") || "")) return "";
+    if ((tag === "span" || tag === "i")
+      && (node.getAttribute("aria-hidden") === "true"
+        || /\b(google-symbols|material-symbols|material-icons)\b/.test(typeof node.className === "string" ? node.className : ""))) return "";
     const inner = [...node.childNodes].map(toMarkdown).join("");
     if (/^h[1-6]$/.test(tag)) return "\n\n" + "#".repeat(Number(tag[1])) + " " + inner.trim() + "\n\n";
     if (tag === "li") return "\n- " + inner.trim();
@@ -373,21 +414,23 @@
   // Gemini puts a visually hidden heading ("Ответ Gemini" / "Gemini said") in
   // front of every answer. Without the markdown panel the whole element is read,
   // heading included, and a bare heading looked like a finished one-word answer.
-  const ANSWER_LABEL = /^\s*(ответ gemini|gemini said|gemini ответил[а-я()]*|показать ход рассуждений|show thinking)\s*/i;
+  const ANSWER_LABEL = /^\s*(ответ gemini|gemini said|gemini ответил[а-я()]*|показать ход рассуждений|скрыть ход рассуждений|show thinking|hide thinking)\s*/i;
+  const THINKING_PLACEHOLDER = /^(я думаю|думаю|размышляю|thinking)[.…\s]*$/i;
 
   function responseText(element) {
-    const markdown = element.querySelector(".markdown-main-panel,.markdown");
+    const markdown = element.querySelector('.markdown-main-panel,.markdown,[data-test-id="markdown"]');
     const clean = (node) => toMarkdown(node).replace(/\n{3,}/g, "\n\n").trim();
     let text = clean(markdown || element);
     if (!text && markdown) text = clean(element);
     for (let i = 0; i < 3 && ANSWER_LABEL.test(text); i++) text = text.replace(ANSWER_LABEL, "").trim();
+    if (THINKING_PLACEHOLDER.test(text)) return "";
     return text;
   }
 
   function isGenerating() {
-    return Boolean(document.querySelector(
-      'button[aria-label*="Stop"],button[aria-label*="Останов"],[data-test-id*="stop-generating"]',
-    ));
+    return querySelectorAllDeep(
+      '[data-test-id="stop-button"],[data-test-id*="stop-generating"],button[aria-label*="Stop"],button[aria-label*="Останов"]',
+    ).some(visible);
   }
 
   // A file goes in the way the page's own «Загрузить файлы» item does: its upload input gets the file
@@ -402,7 +445,7 @@
   }
 
   function uploadInputs() {
-    return [...document.querySelectorAll('input[type=file]')];
+    return querySelectorAllDeep('input[type=file]');
   }
 
   // The page can rename an upload: an image comes back as «blue_5c7c23.png», so the chip is matched
@@ -413,7 +456,7 @@
     const ext = dot > 0 ? name.slice(dot + 1) : "";
     const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const chip = new RegExp(`^${escape(stem)}(_[0-9a-f]+)?${ext ? `\\.${escape(ext)}` : ""}$`, "i");
-    return [...document.querySelectorAll("div,span")]
+    return querySelectorAllDeep("div,span")
       .some((element) => element.children.length === 0 && chip.test((element.textContent || "").trim()));
   }
 
@@ -421,8 +464,9 @@
     for (const file of files) {
       const acceptingInput = () => uploadInputs().find((element) => acceptsFile(element.getAttribute("accept") || "", file.name, file.mime || ""));
       if (!acceptingInput()) {
-        const trigger = [...document.querySelectorAll("button")]
-          .find((button) => /Загрузка и инструменты|Upload and tools/i.test(button.getAttribute("aria-label") || ""));
+        const trigger = querySelectorAllDeep("button")
+          .filter(visible)
+          .find((button) => /Загрузка и инструменты|Upload and tools|добавить файлы|add files/i.test(button.getAttribute("aria-label") || normalizedText(button)));
         if (!trigger) throw new Error("В Gemini не найдено меню загрузки файлов.");
         trigger.click();
         const until = Date.now() + 6000;
@@ -445,27 +489,35 @@
   async function sendPrompt(text, maxWaitMs, files = []) {
     const composer = findComposer();
     if (!composer) throw new Error("Не найдено поле запроса. Убедитесь, что Gemini открыт и вы вошли в аккаунт.");
+    const beforeQueries = getUserQueryNodes().length;
+    const beforeAnswers = getAnswerNodes().length;
     composer.focus();
     // A failed earlier attempt leaves its text behind; start from an empty box.
     document.execCommand("selectAll", false);
     document.execCommand("delete", false);
     await debuggerInput("text", { text });
+    const composerText = () => (findComposer()?.innerText || findComposer()?.value || "").trim();
+    if (!composerText()) {
+      composer.focus();
+      document.execCommand("insertText", false, text);
+    }
+    const hadText = Boolean(composerText());
     if (files.length) await attachFiles(files);
 
     // Gemini enables and inserts the send control only after its composer state
     // has processed the input event. Looking for it synchronously can race the
     // framework update and a synthetic Enter key is not always handled.
-    const findSendButton = () => [...document.querySelectorAll('button,[role="button"]')]
+    const findSendButton = () => querySelectorAllDeep('button,[role="button"]')
       .filter(visible)
       .find((element) => /отправить|send message|submit/i.test(
         `${element.getAttribute("aria-label") || ""} ${element.getAttribute("title") || ""}`,
       ));
     const enabled = (element) => element && !element.disabled && element.getAttribute("aria-disabled") !== "true";
-    // «Sent» = a user bubble exists, the model started, or the composer emptied.
-    const wasSent = () => document.querySelector("user-query") !== null
+    // «Sent» = a new user bubble appeared, generation started, a new answer node appeared, or non-empty composer emptied.
+    const wasSent = () => getUserQueryNodes().length > beforeQueries
       || isGenerating()
-      || getAnswerNodes().length > 0
-      || !(findComposer()?.innerText || findComposer()?.value || "").trim();
+      || getAnswerNodes().length > beforeAnswers
+      || (hadText && !composerText());
     // A long prompt renders slowly, and a second press on a page still busy with the first landed on Stop:
     // Gemini answered a 60 000 character prompt with «Вы остановили генерацию ответа».
     const sendPatience = 3000 + Math.min(text.length / 8, 15000);
@@ -520,7 +572,8 @@
     // mutated - is frozen: report it (`SLOW`) so the Core can retry it and then move
     // to another model. MAX_WAIT is only the ceiling for a model that is alive forever.
     const sentAt = Date.now();
-    const deadline = sentAt + Math.min(Math.max(Number(maxWaitMs) || 360000, 60000), 900000);
+    const requestedWaitMs = Number(maxWaitMs) > 0 ? Number(maxWaitMs) : 360000;
+    const deadline = sentAt + Math.min(Math.max(requestedWaitMs, Math.min(60000, requestedWaitMs)), 900000);
     let bestText = "";
     let changedAt = Date.now();
     let lastPhaseAt = 0;
@@ -540,7 +593,7 @@
     try {
       while (Date.now() < deadline) {
         if (aborted) throw new Error("ABORTED: другая дверь ответила раньше.");
-        const nodes = getAnswerNodes();
+        const nodes = getAnswerNodes().slice(beforeAnswers);
         watch(nodes.at(-1) || null);
         // textContent includes collapsed thought panels that innerText hides.
         const sig = (nodes.at(-1)?.textContent || "").length;
@@ -592,6 +645,7 @@
     return (picker.getAttribute("aria-label") || normalizedText(picker))
       .replace(/^.*?(?:сейчас используется|currently using|selected:)\s*/i, "")
       .replace(/^.*?:\s*/, "")
+      .replace(/\s*keyboard_arrow_(?:down|up|right|left)\s*$/i, "")
       .trim();
   }
 
@@ -603,15 +657,16 @@
   // Facts about the page that say why no answer shows up: was the prompt typed,
   // did a user bubble appear, which answer containers exist.
   function pageFacts() {
-    const count = (selector) => document.querySelectorAll(selector).length;
+    const count = (selector) => querySelectorAllDeep(selector).length;
     const composer = findComposer();
+    const firstAns = querySelectorAllDeep('model-response,[data-test-id="model-response"],.markdown-main-panel,.markdown')[0];
     return [
       `композер: ${composer ? (composer.innerText || composer.value || "").trim().length : "нет"} симв.`,
-      `user-query: ${count("user-query")}`,
-      `model-response: ${count("model-response")}`,
+      `user-query: ${count('user-query,[data-test-id="user-query"]')}`,
+      `model-response: ${count('model-response,[data-test-id="model-response"]')}`,
       `markdown: ${count(".markdown-main-panel,.markdown")}`,
       `message-content: ${count("message-content")}`,
-      `ответ: innerText ${(document.querySelector(".markdown-main-panel,.markdown")?.innerText || "").length}, textContent ${(document.querySelector(".markdown-main-panel,.markdown")?.textContent || "").length}`,
+      `ответ: innerText ${(firstAns?.innerText || "").length}, textContent ${(firstAns?.textContent || "").length}`,
       `стоп: ${isGenerating()}`,
       `url: ${location.pathname}`,
     ].join("; ");
@@ -620,14 +675,14 @@
   function sendFacts(button) {
     const rect = button ? button.getBoundingClientRect() : null;
     const top = rect ? document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) : null;
-    const editors = [...document.querySelectorAll('[contenteditable="true"],textarea')]
+    const editors = querySelectorAllDeep('[contenteditable="true"],textarea')
       .map((element) => `${element.tagName.toLowerCase()}:${visible(element) ? "v" : "h"}:${(element.innerText || element.value || "").trim().length}`);
     return [
       `кнопка: ${rect ? `${Math.round(rect.left)},${Math.round(rect.top)} ${Math.round(rect.width)}x${Math.round(rect.height)}` : "нет"}`,
       `поверх неё: ${describe(top)}`,
       `окно: ${window.innerWidth}x${window.innerHeight}, фокус: ${document.hasFocus()}, видимость: ${document.visibilityState}`,
       `поля: ${editors.join(" ")}`,
-      `диалоги: ${document.querySelectorAll('[role="dialog"],mat-dialog-container').length}`,
+      `диалоги: ${querySelectorAllDeep('[role="dialog"],mat-dialog-container').length}`,
     ].join("; ");
   }
 
@@ -635,7 +690,49 @@
     const result = await debuggerInput("begin");
     debuggerInputActive = Boolean(result?.ok);
     try {
-      void phase("новый чат");
+      if (task.debug) {
+        void phase(`debug menu (v${chrome.runtime.getManifest().version})`);
+        await requirePicker();
+        await openModelMenu();
+        const strip = (s) => (MODELS?.stripMenuIcons ? MODELS.stripMenuIcons(s) : s);
+        const snap = (r) => {
+          const text = normalizedText(r);
+          return {
+            text,
+            clean: strip(text),
+            role: r.getAttribute("role") || "",
+            testId: r.getAttribute("data-test-id") || "",
+            haspopup: r.getAttribute("aria-haspopup") || "",
+            disabled: r.getAttribute("aria-disabled") || "",
+            limited: isLimitedRow(r),
+            family: MODELS?.familyOf ? MODELS.familyOf(text) : "",
+            rank: MODELS?.modelRank ? MODELS.modelRank(text) : -1,
+          };
+        };
+        const models = menuRows().map(snap);
+        const parent = findMenuRow((text) => MODELS?.REASONING_ROW?.test(strip(text)));
+        let afterSubmenu = [];
+        if (parent && !isLimitedRow(parent)) {
+          parent.focus?.();
+          await pressMenuKey("ArrowRight");
+          await sleep(700);
+          afterSubmenu = menuRows().map(snap);
+        }
+        await pressMenuKey("Escape");
+        await sleep(100);
+        await pressMenuKey("Escape");
+        return {
+          text: JSON.stringify({
+            url: location.href,
+            picker: pickerLabel(),
+            extVersion: chrome.runtime.getManifest().version,
+            models,
+            afterSubmenu,
+          }, null, 2),
+          used: pickerLabel(),
+        };
+      }
+      void phase(`новый чат (v${chrome.runtime.getManifest().version})`);
       await startFreshChat();
       void phase(`выбор модели (${task.model})`);
       await chooseModel(task.model);
@@ -646,10 +743,12 @@
       }
       void phase(`выбор уровня (${task.reasoning}); модель: ${pickerLabel()}`);
       await chooseReasoning(task.reasoning);
-      void phase(`ввод запроса; ${pickerLabel()} · ${usedReasoning}`);
-      // What the page itself shows is what answers; report it, not what was asked for.
-      const used = [pickerLabel(), usedReasoning].filter(Boolean).join(" · ");
-      const text = await sendPrompt(task.text, task.max_wait_ms, task.files || []);
+      const used = MODELS?.dedupeUsedLabel
+        ? MODELS.dedupeUsedLabel(pickerLabel(), usedReasoning)
+        : [pickerLabel(), usedReasoning].filter(Boolean).join(" · ");
+      void phase(`ввод запроса; ${used}`);
+      const rawText = await sendPrompt(task.text, task.max_wait_ms, task.files || []);
+      const text = MODELS?.cleanGeminiAnswer ? MODELS.cleanGeminiAnswer(rawText) : rawText;
       if (text.length < 320 && /(something went wrong|try your request again|i encountered an error|вы остановили генерацию|you stopped this response|что-то пошло не так|попробуйте ещё раз|i'm having a hard time)/i.test(text)) {
         throw new Error(`SLOW[${pickerLabel()}]: Gemini извинился вместо ответа: ${text.slice(0, 160)}`);
       }
@@ -665,7 +764,7 @@
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "DELEGATOR_GEMINI_ABORT") {
       aborted = true;
-      [...document.querySelectorAll('button[aria-label*="Stop"],button[aria-label*="Останов"],[data-test-id*="stop-generating"]')]
+      querySelectorAllDeep('[data-test-id="stop-button"],[data-test-id*="stop-generating"],button[aria-label*="Stop"],button[aria-label*="Останов"]')
         .find(visible)?.click();
       return;
     }

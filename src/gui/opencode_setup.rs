@@ -144,15 +144,17 @@ struct RatingRow {
 
 /// Rows sorted longest-pattern-first, so the FIRST substring hit is already the
 /// most specific one (`glm-5.2` before `glm-5`, `gpt-5.4-mini` before `gpt-5`).
-fn rating_rows() -> &'static [(String, i32)] {
-    static ROWS: OnceLock<Vec<(String, i32)>> = OnceLock::new();
+/// `dpr: None` (unrated) rows are KEPT so they shadow shorter rated prefixes
+/// (`glm-5.3-flash` must not inherit `glm-5.3`), matching the PowerShell copies.
+fn rating_rows() -> &'static [(String, Option<i32>)] {
+    static ROWS: OnceLock<Vec<(String, Option<i32>)>> = OnceLock::new();
     ROWS.get_or_init(|| {
-        let mut rows: Vec<(String, i32)> =
+        let mut rows: Vec<(String, Option<i32>)> =
             match serde_json::from_str::<RatingsFile>(MODEL_RATINGS_JSON) {
                 Ok(file) => file
                     .models
                     .into_iter()
-                    .filter_map(|row| Some((row.pattern.to_ascii_lowercase(), row.dpr?)))
+                    .map(|row| (row.pattern.to_ascii_lowercase(), row.dpr))
                     .collect(),
                 Err(error) => {
                     eprintln!("Failed to parse the embedded model ratings: {error}");
@@ -177,7 +179,7 @@ pub fn model_rating(id: &str) -> Option<i32> {
     rating_rows()
         .iter()
         .find(|(pattern, _)| name.contains(pattern.as_str()))
-        .map(|(_, dpr)| *dpr)
+        .and_then(|(_, dpr)| *dpr)
 }
 
 /// Score used for ordering: the runtime catalog wins (it is what the router
@@ -573,6 +575,11 @@ mod tests {
             strength_of("opencode/big-pickle", &HashMap::new()),
             UNRATED_DPR
         );
+        // Null shadow rows must block shorter rated prefixes just like the PS copies.
+        assert_eq!(model_rating("opencode/hy4-flash-free"), None);
+        assert_eq!(model_rating("glm-5.3-flash"), None);
+        assert_eq!(model_rating("hy4"), Some(118));
+        assert_eq!(model_rating("orcarouter/z-ai/glm-5.4"), Some(150));
     }
 
     /// Regression for the whole point of the table. The alias-name heuristic

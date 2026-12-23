@@ -43,9 +43,23 @@ if ($prompts.Count -eq 0) { throw "No prompts provided for parallel execution." 
 
 $defaultPool = @(
     "gemini-flash-lite-latest",
-    "opencode/deepseek-v4-flash-free",
-    "opencode/ling-3.0-flash-free"
+    "opencode/deepseek-v4.1-flash-free",
+    "opencode/hy4-flash-free"
 )
+try {
+    if ($env:APPDATA) {
+        $cfgPath = Join-Path $env:APPDATA "Delegator\DelegatorWin\config\config.json"
+        if (Test-Path -LiteralPath $cfgPath) {
+            $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $enabledAll = @($cfg.enabled_gemini_models) + @($cfg.enabled_opencode_models)
+            $enabledAll = @($enabledAll | ForEach-Object { ([string]$_).Trim() } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($enabledAll.Count -gt 0) {
+                $filtered = @($defaultPool | Where-Object { $enabledAll -contains $_ })
+                if ($filtered.Count -gt 0) { $defaultPool = $filtered } else { $defaultPool = @($enabledAll | Select-Object -First 3) }
+            }
+        }
+    }
+} catch {}
 # The outer @() is NOT redundant. A script block that emits @("one-item") returns
 # a STRING, because the pipeline unrolls a single-element array on the way out --
 # and `$models[0]` on a string is a CHAR. With one advisor the id

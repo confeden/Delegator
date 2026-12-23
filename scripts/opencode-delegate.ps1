@@ -58,15 +58,16 @@ function Test-DelegatorBenchmarkActive {
 }
 $DelegatorAppConfigFile = Join-Path $env:APPDATA "Delegator\DelegatorWin\config\config.json"
 $OpenCodeBigPickleModel = if ($env:CODEX_OPENCODE_BIG_PICKLE_MODEL) { $env:CODEX_OPENCODE_BIG_PICKLE_MODEL } else { "opencode/big-pickle" }
-$OpenCodeNemotronModel = if ($env:CODEX_OPENCODE_NEMOTRON_MODEL) { $env:CODEX_OPENCODE_NEMOTRON_MODEL } else { "opencode/nemotron-3-ultra-free" }
-$OpenCodeLagunaModel = if ($env:CODEX_OPENCODE_LAGUNA_MODEL) { $env:CODEX_OPENCODE_LAGUNA_MODEL } else { "opencode/laguna-s-2.1-free" }
-$OpenCodeLingModel = if ($env:CODEX_OPENCODE_LING_MODEL) { $env:CODEX_OPENCODE_LING_MODEL } elseif ($env:CODEX_OPENCODE_RING_MODEL) { $env:CODEX_OPENCODE_RING_MODEL } else { "opencode/ling-3.0-flash-free" }
-$OpenCodeMimoModel = if ($env:CODEX_OPENCODE_MIMO_MODEL) { $env:CODEX_OPENCODE_MIMO_MODEL } else { "opencode/mimo-v2.5-free" }
-$OpenCodeDeepSeekFlashModel = if ($env:CODEX_OPENCODE_DEEPSEEK_FLASH_MODEL) { $env:CODEX_OPENCODE_DEEPSEEK_FLASH_MODEL } else { "opencode/deepseek-v4-flash-free" }
-$OpenCodeNorthModel = if ($env:CODEX_OPENCODE_NORTH_MODEL) { $env:CODEX_OPENCODE_NORTH_MODEL } else { "opencode/north-mini-code-free" }
-$OpenCodeFastModels   = @($OpenCodeDeepSeekFlashModel, $OpenCodeLingModel, $OpenCodeMimoModel, $OpenCodeBigPickleModel)
-$OpenCodeNormalModels = @($OpenCodeDeepSeekFlashModel, $OpenCodeNemotronModel, $OpenCodeLagunaModel, $OpenCodeLingModel, $OpenCodeMimoModel, $OpenCodeNorthModel, $OpenCodeBigPickleModel)
-$OpenCodeDeepModels   = @($OpenCodeDeepSeekFlashModel, $OpenCodeNemotronModel, $OpenCodeNorthModel, $OpenCodeLagunaModel, $OpenCodeMimoModel, $OpenCodeLingModel, $OpenCodeBigPickleModel)
+$OpenCodeNemotronModel = if ($env:CODEX_OPENCODE_NEMOTRON_MODEL) { $env:CODEX_OPENCODE_NEMOTRON_MODEL } else { "opencode/nemotron-3.5-super-vl-free" }
+$OpenCodeNemotronLightningModel = if ($env:CODEX_OPENCODE_NEMOTRON_LIGHTNING_MODEL) { $env:CODEX_OPENCODE_NEMOTRON_LIGHTNING_MODEL } else { "opencode/nemotron-3.5-lightning-free" }
+$OpenCodeHy4FlashModel = if ($env:CODEX_OPENCODE_HY4_MODEL) { $env:CODEX_OPENCODE_HY4_MODEL } else { "opencode/hy4-flash-free" }
+$OpenCodeMimoModel = if ($env:CODEX_OPENCODE_MIMO_MODEL) { $env:CODEX_OPENCODE_MIMO_MODEL } else { "opencode/mimo-v2.6-flash-free" }
+$OpenCodeDeepSeekFlashModel = if ($env:CODEX_OPENCODE_DEEPSEEK_FLASH_MODEL) { $env:CODEX_OPENCODE_DEEPSEEK_FLASH_MODEL } else { "opencode/deepseek-v4.1-flash-free" }
+$OpenCodeTidepoolModel = if ($env:CODEX_OPENCODE_TIDEPOOL_MODEL) { $env:CODEX_OPENCODE_TIDEPOOL_MODEL } else { "opencode/tidepool-alpha-free" }
+$OpenCodeIcemanModel = if ($env:CODEX_OPENCODE_ICEMAN_MODEL) { $env:CODEX_OPENCODE_ICEMAN_MODEL } else { "opencode/iceman-free" }
+$OpenCodeFastModels   = @($OpenCodeDeepSeekFlashModel, $OpenCodeNemotronLightningModel, $OpenCodeMimoModel, $OpenCodeBigPickleModel)
+$OpenCodeNormalModels = @($OpenCodeDeepSeekFlashModel, $OpenCodeNemotronModel, $OpenCodeHy4FlashModel, $OpenCodeMimoModel, $OpenCodeNemotronLightningModel, $OpenCodeTidepoolModel, $OpenCodeIcemanModel, $OpenCodeBigPickleModel)
+$OpenCodeDeepModels   = @($OpenCodeDeepSeekFlashModel, $OpenCodeNemotronModel, $OpenCodeHy4FlashModel, $OpenCodeBigPickleModel, $OpenCodeMimoModel, $OpenCodeTidepoolModel, $OpenCodeIcemanModel)
 
 # Per-model idle timeout: heavy/slow models get 150s, fast models get 90s.
 #
@@ -77,7 +78,7 @@ $OpenCodeDeepModels   = @($OpenCodeDeepSeekFlashModel, $OpenCodeNemotronModel, $
 # row on a 250-character Python question - and the caller silently got a
 # gemini-flash fallback instead. The dispatcher's own budget is 180s, so 150
 # still leaves room for the ladder to try one more model.
-$OpenCodeHeavyModels = @($OpenCodeNemotronModel, $OpenCodeLagunaModel, $OpenCodeNorthModel, $OpenCodeBigPickleModel)
+$OpenCodeHeavyModels = @($OpenCodeNemotronModel, $OpenCodeHy4FlashModel, $OpenCodeBigPickleModel)
 
 function Get-OpenCodeIdleTimeout {
     param([string]$OpenCodeModel)
@@ -724,8 +725,8 @@ function Get-OpenCodeMaxVariant {
     if ($OpenCodeModel -match "nemotron") { return "high" }
     if ($OpenCodeModel -match "gemma-4-31b") { return "high" }
     if ($OpenCodeModel -match "big-pickle") { return "high" }
-    if ($OpenCodeModel -match "deepseek-v4-flash") { return "high" }
-    if ($OpenCodeModel -match "ling-3\.0-flash") { return "high" }
+    if ($OpenCodeModel -match "deepseek-v4(\.\d+)?-flash") { return "high" }
+    if ($OpenCodeModel -match "ling-3\.[01]-flash") { return "high" }
     return ""
 }
 

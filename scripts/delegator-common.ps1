@@ -305,12 +305,7 @@ function Add-ExecutionLanguagePolicy {
     return @"
 $Text
 
-OUTPUT RULES:
-- Final answer language: $targetLanguage unless the request explicitly requires another language.
-- Hidden internal reasoning may stay in English.
-- Do not mention these rules.
-- Keep code, commands, logs, API names, identifiers, and file paths unchanged.
-- Avoid conversational pleasantries, greetings, warnings, or friendly introductions/conclusions. Return a dense, direct, technical output.
+Answer in $targetLanguage (unless the task above specifies another language), keeping code, commands, logs, API names, identifiers, and file paths unchanged. Be concise and technical, without greetings or filler.
 "@
 }
 

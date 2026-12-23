@@ -172,20 +172,20 @@ Test-Case "a raw JSON envelope is not shown to the user as an explanation" {
 
 Test-Case "the fallback pick never names a model the user did not enable" {
     # The exact shape of the reported bug: `-ping` probed
-    # opencode/deepseek-v4-flash-free on a machine whose list holds the
+    # opencode/deepseek-v4.1-flash-free on a machine whose list holds the
     # orcarouter one and not that.
-    $enabled = @("orcarouter/deepseek/deepseek-v4-flash-free", "opencode/big-pickle")
+    $enabled = @("orcarouter/deepseek/deepseek-v4.1-flash-free", "opencode/big-pickle")
     $pick = Get-BackendFallbackModel -BackendName "opencode" -Enabled $enabled
     Assert-True ($enabled -contains $pick) "picked [$pick], which is not in the enabled list"
 }
 
 Test-Case "the fallback still prefers the cheap default when it IS enabled" {
-    $enabled = @("opencode/big-pickle", "opencode/deepseek-v4-flash-free")
-    Assert-Equal "opencode/deepseek-v4-flash-free" (Get-BackendFallbackModel -BackendName "opencode" -Enabled $enabled)
+    $enabled = @("opencode/big-pickle", "opencode/deepseek-v4.1-flash-free")
+    Assert-Equal "opencode/deepseek-v4.1-flash-free" (Get-BackendFallbackModel -BackendName "opencode" -Enabled $enabled)
 }
 
 Test-Case "an empty enabled list falls back to the literal, not to nothing" {
-    Assert-Equal "opencode/deepseek-v4-flash-free" (Get-BackendFallbackModel -BackendName "opencode" -Enabled @())
+    Assert-Equal "opencode/deepseek-v4.1-flash-free" (Get-BackendFallbackModel -BackendName "opencode" -Enabled @())
     Assert-Equal "" (Get-BackendFallbackModel -BackendName "gemini" -Enabled @())
 }
 

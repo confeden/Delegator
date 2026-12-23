@@ -914,12 +914,12 @@ impl DelegatorApp {
         const WEB_DOORS: [(&str, &str, &str); 6] = [
             (
                 "zai",
-                "Z.ai (GLM-5.3)",
+                "Z.ai (GLM)",
                 "chat.z.ai. Текст задач уходит на сайт в Китае.",
             ),
             (
                 "qwen",
-                "Qwen (3.8 Max)",
+                "Qwen (Max)",
                 "chat.qwen.ai. Текст задач уходит на сайт в Китае.",
             ),
             (
@@ -935,7 +935,7 @@ impl DelegatorApp {
             (
                 "tencent",
                 "Tencent Hy",
-                "aistudio.tencent.ai. Модель без рейтинга, идёт после оценённых.",
+                "aistudio.tencent.ai. Hy4, рейтинг по Hy3. Текст задач уходит на сайт в Китае.",
             ),
             (
                 "rudder",
@@ -943,12 +943,13 @@ impl DelegatorApp {
                 "rudder.chat. Безлимитный чат, модель сайт выбирает сам: запасной вариант.",
             ),
         ];
-        const MODELS: [(&str, &str); 8] = [
+        const MODELS: [(&str, &str); 9] = [
             ("best", "Самая новая (авто)"),
             ("carbon", "Gemini 4 Carbon"),
             ("neon", "Gemini 4 Neon"),
-            ("hydrogen", "Gemini 4 Hydrogen"),
             ("argon", "Gemini 4 Argon"),
+            ("helium", "Gemini 4 Helium"),
+            ("hydrogen", "Gemini 4 Hydrogen"),
             ("3.1-pro", "3.1 Pro"),
             ("3.8-flash", "3.8 Flash"),
             ("3.5-flash-lite", "3.5 Flash-Lite"),
@@ -975,7 +976,7 @@ impl DelegatorApp {
             "gemini",
             "Gemini",
             "Задачи из IDE уходят в вашу сессию Gemini в Chrome. Если Chrome недоступен, работает \
-             обычная цепочка моделей. Нужно расширение из папки extensions\\gemini-web-bridge \
+             обычная цепочка моделей. Нужно расширение Delegator Web из папки extensions\\gemini-web-bridge \
              (один раз: chrome://extensions → Загрузить распакованное). Вкладку расширение \
              открывает и закрывает само.",
         );

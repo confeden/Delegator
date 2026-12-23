@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "scale": {
     "name": "DPR",
     "title": "Delegator Programming Rating",
@@ -1300,9 +1300,9 @@
     },
     {
       "match": "tencent/hy4-preview-free",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "OrcaRouter preset, free. No index row for this exact id."
+      "dpr": 118,
+      "confidence": "derived",
+      "note": "OrcaRouter preset, free. D22: derived from hy3 (118); no published index"
     },
     {
       "match": "orca/orcaverify-text1.0-free",
@@ -1384,15 +1384,15 @@
     },
     {
       "match": "claude-sonnet-5.5",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "TokenHarbor preset. No index row for this exact id."
+      "dpr": 143,
+      "confidence": "derived",
+      "note": "TokenHarbor preset. D22: derived from claude-sonnet-5 (143); no published index"
     },
     {
       "match": "gpt-6.1-sol",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "TokenHarbor preset. No index row for this exact id."
+      "dpr": 155,
+      "confidence": "derived",
+      "note": "TokenHarbor preset. D22: derived from gpt-5.6-sol (155); no published index"
     },
     {
       "match": "gemini-3.8-flash",
@@ -1432,9 +1432,9 @@
     },
     {
       "match": "nemotron-3.5-lightning-free",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "opencodeai preset. No index row for this exact id."
+      "dpr": 54,
+      "confidence": "derived",
+      "note": "opencodeai preset. Same model served free (reading of z-ai/glm-5.3-free); D22: derived from nemotron-3.5-lightning (54)"
     },
     {
       "match": "jev-1.13-free",
@@ -1462,9 +1462,9 @@
     },
     {
       "match": "claude-sonnet-5-5",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "opencodeai preset. No index row for this exact id."
+      "dpr": 143,
+      "confidence": "derived",
+      "note": "opencodeai preset. D22: derived from claude-sonnet-5 (143); no published index"
     },
     {
       "match": "claude-haiku-5-5",
@@ -1474,9 +1474,9 @@
     },
     {
       "match": "claude-fable-5-1",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "opencodeai preset. No index row for this exact id."
+      "dpr": 153,
+      "confidence": "derived",
+      "note": "opencodeai preset. D22: derived from claude-fable-5 (153); no published index"
     },
     {
       "match": "gpt-6-astra",
@@ -1486,9 +1486,9 @@
     },
     {
       "match": "grok-4.7",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "opencodeai preset. No index row for this exact id."
+      "dpr": 154,
+      "confidence": "derived",
+      "note": "opencodeai preset. D22: derived from grok-4.6 (154); no published index"
     },
     {
       "match": "nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -1516,9 +1516,9 @@
     },
     {
       "match": "nvidia/nemotron-3.5-lightning:free",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "openrouter preset. No index row for this exact id."
+      "dpr": 54,
+      "confidence": "derived",
+      "note": "openrouter preset. Same model served free (reading of z-ai/glm-5.3-free); D22: derived from nemotron-3.5-lightning (54)"
     },
     {
       "match": "nvidia/nemotron-3.5-super-vl:free",
@@ -1546,15 +1546,15 @@
     },
     {
       "match": "anthropic/claude-sonnet-5.5",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "openrouter preset. No index row for this exact id."
+      "dpr": 143,
+      "confidence": "derived",
+      "note": "openrouter preset. D22: derived from claude-sonnet-5 (143); no published index"
     },
     {
       "match": "openai/gpt-6.1-sol",
-      "dpr": null,
-      "confidence": "unrated",
-      "note": "openrouter preset. No index row for this exact id."
+      "dpr": 155,
+      "confidence": "derived",
+      "note": "openrouter preset. D22: derived from gpt-5.6-sol (155); no published index"
     },
     {
       "match": "openai/gpt-6-astra",
@@ -1819,6 +1819,108 @@
       "dpr": null,
       "confidence": "unrated",
       "note": "tokenharbor preset. No index row for this exact id."
+    },
+    {
+      "match": "gemini-4-carbon",
+      "dpr": 156,
+      "confidence": "derived",
+      "note": "D19/D21 placement: same models as the Gemini web door; order inside the family by D21, not by DPR"
+    },
+    {
+      "match": "gemini-4-neon",
+      "dpr": 156,
+      "confidence": "derived",
+      "note": "D19/D21 placement: same models as the Gemini web door; order inside the family by D21, not by DPR"
+    },
+    {
+      "match": "gemini-4-argon",
+      "dpr": 156,
+      "confidence": "derived",
+      "note": "D19/D21 placement: same models as the Gemini web door; order inside the family by D21, not by DPR"
+    },
+    {
+      "match": "gemini-4-helium",
+      "dpr": 156,
+      "confidence": "derived",
+      "note": "D19/D21 placement: same models as the Gemini web door; order inside the family by D21, not by DPR"
+    },
+    {
+      "match": "gemini-4-hydrogen",
+      "dpr": 156,
+      "confidence": "derived",
+      "note": "D19/D21 placement: same models as the Gemini web door; order inside the family by D21, not by DPR"
+    },
+    {
+      "match": "gpt-6.2-sol",
+      "dpr": 155,
+      "confidence": "derived",
+      "note": "D22: derived from gpt-5.6-sol (155); no published index"
+    },
+    {
+      "match": "gpt-6.1-terra",
+      "dpr": 153,
+      "confidence": "derived",
+      "note": "D22: derived from gpt-5.6-terra (153); no published index"
+    },
+    {
+      "match": "claude-fable-5-2",
+      "dpr": 153,
+      "confidence": "derived",
+      "note": "D22: derived from claude-fable-5 (153); no published index"
+    },
+    {
+      "match": "claude-fable-5.2",
+      "dpr": 153,
+      "confidence": "derived",
+      "note": "D22: derived from claude-fable-5 (153); no published index"
+    },
+    {
+      "match": "glm-5.4",
+      "dpr": 150,
+      "confidence": "derived",
+      "note": "D22: derived from glm-5.3 (150); no published index"
+    },
+    {
+      "match": "glm-5.4-flash",
+      "dpr": null,
+      "confidence": "unrated",
+      "note": "Explicit shadow row so flash variants do not inherit glm-5.4 (150)."
+    },
+    {
+      "match": "qwen4-max",
+      "dpr": 144,
+      "confidence": "derived",
+      "note": "D22: derived from qwen3.8-max (144); no published index"
+    },
+    {
+      "match": "qwen4-max-free",
+      "dpr": 144,
+      "confidence": "derived",
+      "note": "D22: derived from qwen3.8-max (144); no published index"
+    },
+    {
+      "match": "hy4",
+      "dpr": 118,
+      "confidence": "derived",
+      "note": "D22: derived from hy3 (118); no published index"
+    },
+    {
+      "match": "hy4-flash",
+      "dpr": null,
+      "confidence": "unrated",
+      "note": "Explicit shadow row: flash tier has no source row so it must not inherit hy4 (118)."
+    },
+    {
+      "match": "hy4-flash-free",
+      "dpr": null,
+      "confidence": "unrated",
+      "note": "Explicit shadow row: flash tier has no source row so it must not inherit hy4 (118)."
+    },
+    {
+      "match": "minimax-m4",
+      "dpr": 117,
+      "confidence": "derived",
+      "note": "D22: derived from minimax-m3 (117); no published index"
     }
   ]
 }

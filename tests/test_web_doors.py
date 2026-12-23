@@ -102,6 +102,9 @@ def test_the_order_is_strength_first_and_gemini_leads():
     assert DOORS[0].id == "gemini"
     strengths = [door.strength for door in DOORS]
     assert strengths == sorted(strengths, reverse=True)
+    assert DOOR_BY_ID["tencent"].strength == 118
+    ids = [door.id for door in DOORS]
+    assert ids.index("tencent") < ids.index("kimi")
     assert "puter" not in DOOR_BY_ID
 
 
@@ -449,6 +452,7 @@ def test_with_another_door_ready_ai_studio_stops_short_of_flash_lite(config):
         "carbon": "QUOTA: x",
         "neon": "QUOTA: x",
         "argon": "QUOTA: x",
+        "helium": "QUOTA: x",
         "hydrogen": "QUOTA: x",
         "3.8-flash": "QUOTA: x",
         "3.1-pro": "QUOTA: x",
@@ -499,3 +503,74 @@ def test_a_confirmed_turn_is_not_sent_again():
         return again
 
     assert asyncio.run(run()) == []
+
+
+def test_busy_and_network_rests_are_shorter_than_slow_and_quota(tmp_path):
+    hub = WebDoors(tmp_path / "doors.json")
+    hub._note_failure(DOOR_BY_ID["zai"], "BUSY: сайт занят: at capacity")
+    hub._note_failure(DOOR_BY_ID["qwen"], "NETWORK: Frame with ID 0 is showing error page")
+    assert hub.status["zai"].rest_reason == "busy"
+    assert 500 <= hub.status["zai"].resting_for() <= 600
+    assert hub.status["qwen"].rest_reason == "network"
+    assert 30 <= hub.status["qwen"].resting_for() <= 60
+
+
+def test_correlated_network_outage_does_not_bench_doors(tmp_path):
+    hub = WebDoors(tmp_path / "doors.json")
+    with pytest.raises(RuntimeError):
+        asyncio.run(hub.race(
+            scripted({"kimi": (0.01, "NETWORK: err1"), "zai": (0.01, "NETWORK: err2")}),
+            doors("kimi", "zai"),
+            hedge_after=5,
+            timeout_sec=5,
+        ))
+    assert hub.status["kimi"].resting_for() == 0
+    assert hub.status["zai"].resting_for() == 0
+
+    # A single door failing NETWORK still rests 60s when the other succeeds.
+    hub2 = WebDoors(tmp_path / "doors2.json")
+    answer = asyncio.run(hub2.race(
+        scripted({"kimi": (0.01, "NETWORK: err1"), "zai": (0.01, None)}),
+        doors("kimi", "zai"),
+        hedge_after=5,
+        timeout_sec=5,
+    ))
+    assert answer.door.id == "zai"
+    assert 30 <= hub2.status["kimi"].resting_for() <= 60
+
+
+def test_resting_fallback_prefers_soonest_non_quota_door(config):
+    config(zai_web_enabled=True, qwen_web_enabled=True)
+    hub = WebDoors()
+    hub.touch()
+    hub.status["zai"].rest("quota", 10800)
+    hub.status["qwen"].rest("error", 300)
+    assert [door.id for door in hub.ready_doors()] == ["qwen"]
+
+
+def test_relaunch_after_leader_failure_resets_hedge_timer():
+    started: list[str] = []
+    # Leader fails quickly at 0.05s; second door takes 0.05s (below hedge_after=0.3s).
+    # Without resetting next_hedge, the third door would launch immediately upon second's start.
+    answer = asyncio.run(WebDoors().race(
+        scripted({"kimi": (0.05, "boom"), "zai": (0.05, None), "qwen": (0.01, None)}, started),
+        doors("kimi", "zai", "qwen"),
+        hedge_after=0.3,
+        timeout_sec=5,
+    ))
+    assert answer.door.id == "zai"
+    assert started == ["kimi", "zai"]
+
+
+def test_bridge_honors_explicit_long_timeout_up_to_600s():
+    async def run():
+        bridge = DoorBridge(DOOR_BY_ID["zai"])
+        ask = asyncio.create_task(bridge.request(text="q", mode="delegate", timeout_sec=570))
+        await asyncio.sleep(0.01)
+        turn = bridge.take_turns()[0]
+        ask.cancel()
+        await asyncio.gather(ask, return_exceptions=True)
+        return turn
+
+    turn = asyncio.run(run())
+    assert turn["max_wait_ms"] == 562000

@@ -344,3 +344,25 @@ Test-Case "only the free routes are recognised as free" {
     Assert-False (Test-FreeModelId "deepseek/deepseek-v4-flash")
     Assert-False (Test-FreeModelId "freedom-model")
 }
+
+Test-Case "Gemini model scores follow D21 (Carbon > Neon > Argon > Helium > Hydrogen) and D16" {
+    $script:GeminiAliasVersions = @{ "flash" = 3.8; "pro" = 3.1; "flash-lite" = 3.5 }
+    $order = @(
+        "gemini-4-carbon",
+        "gemini-4-neon",
+        "gemini-4-argon",
+        "gemini-4-helium",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-flash-latest",
+        "gemini-3.1-pro-preview",
+        "gemini-pro-latest",
+        "gemini-3.0-flash",
+        "gemini-3.5-flash-lite"
+    )
+    for ($i = 0; $i -lt ($order.Count - 1); $i++) {
+        $a = Get-GeminiModelScore $order[$i]
+        $b = Get-GeminiModelScore $order[$i + 1]
+        Assert-True ($a -gt $b) ("{0} ({1}) must outscore {2} ({3})" -f $order[$i], $a, $order[$i + 1], $b)
+    }
+}
